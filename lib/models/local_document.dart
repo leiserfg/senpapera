@@ -8,6 +8,9 @@ class LocalDocument {
     this.previewUri,
     this.pdfUri,
     this.remoteId,
+    this.remoteTaskId,
+    this.remoteServerUrl,
+    this.tags = const [],
     required this.syncState,
   });
 
@@ -19,6 +22,9 @@ class LocalDocument {
   final String? previewUri;
   final String? pdfUri;
   final int? remoteId;
+  final String? remoteTaskId;
+  final String? remoteServerUrl;
+  final List<String> tags;
   final String syncState;
 }
 

@@ -9,11 +9,13 @@ import 'services/external_document_store.dart';
 import 'services/indra_ocr_service.dart';
 import 'services/pdf_generation_service.dart';
 import 'services/scan_service.dart';
+import 'services/paperless/paperless_connection_storage.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final repository = SqfliteLocalDocumentRepository();
   final documentStore = ExternalDocumentStore(repository: repository);
+  final paperlessStorage = SecurePaperlessConnectionStorage();
   final processingService = DocumentProcessingService(
     repository: repository,
     documentStore: documentStore,
@@ -29,6 +31,7 @@ void main() {
         repository: repository,
         documentStore: documentStore,
       ),
+      paperlessStorage: paperlessStorage,
     ),
   );
 }
@@ -39,6 +42,7 @@ class SenpaperaApp extends StatelessWidget {
     required this.documentStore,
     required this.scanService,
     required this.processingService,
+    required this.paperlessStorage,
     super.key,
   });
 
@@ -46,6 +50,7 @@ class SenpaperaApp extends StatelessWidget {
   final ExternalDocumentStore documentStore;
   final ScanService scanService;
   final DocumentProcessingService processingService;
+  final PaperlessConnectionStorage paperlessStorage;
 
   @override
   Widget build(BuildContext context) {
@@ -62,6 +67,7 @@ class SenpaperaApp extends StatelessWidget {
           documentStore: documentStore,
           scanService: scanService,
           processingService: processingService,
+          paperlessStorage: paperlessStorage,
         ),
       ),
     );

@@ -3,6 +3,11 @@ import '../models/local_document.dart';
 abstract interface class LocalDocumentRepository {
   Future<List<LocalDocument>> listDocuments();
   Future<LocalDocumentDetail?> getDocument(String id);
+  Future<void> deleteDocument(String id);
+  Future<List<LocalDocument>> listPendingSyncDocuments();
+  Future<void> setRemoteTaskId(String id, String? taskId, {String? serverUrl});
+  Future<void> setRemoteDocumentId(String id, int remoteId, String serverUrl);
+  Future<void> markDocumentSynced(String id);
   Future<void> createDocument({
     required String id,
     required String title,
@@ -10,6 +15,7 @@ abstract interface class LocalDocumentRepository {
     required List<String> originalPageUris,
   });
   Future<void> updateTitle(String id, String title);
+  Future<void> updateTags(String id, List<String> tags);
   Future<void> updatePageRotation(String pageId, int rotationDegrees);
   Future<void> savePageEdit(
     String pageId,

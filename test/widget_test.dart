@@ -8,6 +8,7 @@ import 'package:senpapera/services/indra_ocr_service.dart';
 import 'package:senpapera/services/pdf_generation_service.dart';
 import 'package:senpapera/models/local_document.dart';
 import 'package:senpapera/services/scan_service.dart';
+import 'package:senpapera/services/paperless/paperless_connection_storage.dart';
 
 void main() {
   testWidgets('shows an offline local-documents screen', (tester) async {
@@ -24,6 +25,7 @@ void main() {
             ocrService: IndraOcrService(),
             pdfService: PdfGenerationService(),
           ),
+          paperlessStorage: _MemoryPaperlessStorage(),
         ),
       ),
     );
@@ -34,6 +36,17 @@ void main() {
     expect(find.text('No local documents yet'), findsOneWidget);
     expect(find.text('Scan document'), findsOneWidget);
   });
+}
+
+class _MemoryPaperlessStorage implements PaperlessConnectionStorage {
+  @override
+  Future<void> clear() async {}
+
+  @override
+  Future<PaperlessConnection?> read() async => null;
+
+  @override
+  Future<void> save(PaperlessConnection connection) async {}
 }
 
 class _NoopScanService implements ScanService {
@@ -49,6 +62,29 @@ class _MemoryDocumentRepository implements LocalDocumentRepository {
   Future<LocalDocumentDetail?> getDocument(String id) async => null;
 
   @override
+  Future<void> deleteDocument(String id) async {}
+
+  @override
+  Future<List<LocalDocument>> listPendingSyncDocuments() async => const [];
+
+  @override
+  Future<void> setRemoteTaskId(
+    String id,
+    String? taskId, {
+    String? serverUrl,
+  }) async {}
+
+  @override
+  Future<void> setRemoteDocumentId(
+    String id,
+    int remoteId,
+    String serverUrl,
+  ) async {}
+
+  @override
+  Future<void> markDocumentSynced(String id) async {}
+
+  @override
   Future<void> createDocument({
     required String id,
     required String title,
@@ -58,6 +94,9 @@ class _MemoryDocumentRepository implements LocalDocumentRepository {
 
   @override
   Future<void> updateTitle(String id, String title) async {}
+
+  @override
+  Future<void> updateTags(String id, List<String> tags) async {}
 
   @override
   Future<void> updatePageRotation(String pageId, int rotationDegrees) async {}

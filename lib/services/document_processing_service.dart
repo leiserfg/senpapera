@@ -47,9 +47,19 @@ class DocumentProcessingService {
       );
     }
 
-    detail = await repository.getDocument(documentId);
+    return createPdfFromStoredOcr(documentId, onProgress: onProgress);
+  }
+
+  Future<String> createPdfFromStoredOcr(
+    String documentId, {
+    void Function(String message, double progress)? onProgress,
+  }) async {
+    final detail = await repository.getDocument(documentId);
     if (detail == null) {
       throw StateError('The local document no longer exists.');
+    }
+    if (detail.pages.isEmpty) {
+      throw StateError('This document has no pages.');
     }
     onProgress?.call('Creating PDF…', 0.9);
     final pdfBytes = await pdfService.generate(

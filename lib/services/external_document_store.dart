@@ -96,6 +96,18 @@ class ExternalDocumentStore {
   Future<void> deleteFile(String uriOrPath) =>
       _channel.invokeMethod<void>('deleteStoredFile', {'uriOrPath': uriOrPath});
 
+  Future<String> saveRemotePdf({
+    required int remoteDocumentId,
+    required Uint8List bytes,
+  }) async {
+    final uri = await _channel.invokeMethod<String>('writeRemotePdf', {
+      'remoteDocumentId': remoteDocumentId,
+      'bytes': bytes,
+    });
+    if (uri == null) throw StateError('Could not cache the remote PDF.');
+    return uri;
+  }
+
   Future<String> saveGeneratedPdf({
     required String documentId,
     required Uint8List bytes,
@@ -110,6 +122,9 @@ class ExternalDocumentStore {
 
   Future<void> openPdf(String uri) =>
       _channel.invokeMethod<void>('openPdf', {'uri': uri});
+
+  Future<void> sharePdf(String uri) =>
+      _channel.invokeMethod<void>('sharePdf', {'uri': uri});
 
   Future<void> deleteDocument(String documentId) => _channel.invokeMethod<void>(
     'deleteStoredDocument',
@@ -128,6 +143,7 @@ class ExternalDocumentStore {
       'formatVersion': 1,
       'id': detail.document.id,
       'title': detail.document.title,
+      'tags': detail.document.tags,
       'createdAt': detail.document.createdAt.toUtc().toIso8601String(),
       'updatedAt': detail.document.updatedAt.toUtc().toIso8601String(),
       if (detail.document.pdfUri != null) 'pdfFile': 'document.pdf',

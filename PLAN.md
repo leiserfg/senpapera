@@ -12,14 +12,14 @@ Build an Android-first, offline-first Paperless-ngx companion. The app must rema
 - [x] Added SQLite persistence for local document/page metadata and edit state.
 - [x] Integrated `flutter_doc_scanner` 0.0.21 for image-page capture.
 - [x] Added direct Android SAF storage: scanner page content URIs are copied straight into `Documents/Senpapera/<document-id>/originals/`; SQLite stores their content URIs.
-- [x] Added local title editing, page reordering, and non-destructive 90-degree rotation metadata; source scan images are unchanged.
+- [x] Earlier builds added title, page-order, and rotation editing; those page-editing controls were later removed at the user's request.
 - [x] Confirmed `flutter analyze`, `flutter test`, and Android debug APK build pass.
 - [x] Installed and launched the debug APK on the attached Android 16 device; no startup exception was observed.
 - [x] Physical scan smoke test passed on the attached Android device after fixing the app-private path check; the user confirmed capture and local storage now work.
 - [x] Made `Documents/Senpapera` the primary store for page originals and edits (not a backup mirror); the app-private database stores document metadata and SAF content URIs.
 - [x] Added a mandatory first-run SAF folder grant and migration of legacy app-private originals into the selected external folder.
 - [x] Verified via ADB that legacy originals were migrated, private originals removed, and public manifests point to the external files.
-- [x] Added an SQLite migration for persisted crop bounds; crop editor always starts from the original external image and reopens with the last applied crop rectangle.
+- [x] Added legacy SQLite crop-bound migration. The crop and rotation editing controls were later removed at the user's request; document editing is now limited to title and tags.
 - [x] Updated the installed Android build to read/write document bytes through SAF content URIs; migrated existing image files into the external folder and verified old private image copies are empty.
 - [x] Bundled Indra OCR's detector, script router, and base/CJK/RTL/world recognizers from the pinned 1.2.0 model revision (about 26 MB), plus the OpenRAIL-M model license/notice.
 - [x] Added CPU inference with `flutter_onnxruntime`, on-device line detection/script routing/CTC recognition, per-page OCR persistence, and OCR progress UI.
@@ -29,15 +29,21 @@ Build an Android-first, offline-first Paperless-ngx companion. The app must rema
 - [x] Verified with pypdf that a long OCR string with punctuation is fully extractable from the PDF test fixture.
 - [x] Rebuilt and reinstalled the fixed build on the attached Android device.
 - [x] Added a one-time, version-keyed Indra license acknowledgement; it is not shown on every OCR run.
-- [x] Added SAF storage-channel/manifest tests and crop-bounds JSON round-trip coverage.
+- [x] Added SAF storage-channel/manifest tests, crop-bounds JSON round-trip coverage, and SQLite CRUD/order/migration tests.
+- [x] Fixed page reorder validation to reject duplicate page IDs; repository tests cover invalid order rejection and unchanged state.
+- [x] Previously added crop-editor coverage; the crop editor, tests, and dependency were removed when the feature was deferred.
+- [x] Automatically run local OCR and create a PDF after a scan; rebuild the PDF after title/tag changes, with retry UI on failure.
+- [x] Added list-view PDF share actions and a confirmed delete flow that removes the SAF document folder and cascades SQLite metadata.
 
 ### Not done yet
 
-- [ ] Device-test a new scan written directly into Documents, SAF image viewing, crop/apply/reopen rectangle persistence, reset-to-original, and manifest updates.
-- [ ] Add SQLite repository persistence/migration tests beyond the starter-screen widget test.
-- [ ] Re-run OCR/PDF on the attached Android device after the latest text-layer fix; verify the full manifest OCR text is extractable and the PDF opens. The existing external PDF predates this fix (pypdf extracted 2,307 of 2,797 OCR characters). Automated integration-test execution is blocked because the Nix Flutter SDK package lacks its `integration_test/android` project; a manual tap is needed.
-- [ ] Add OCR preprocessing/recognition tests, ONNX resource/performance tests, and crop/storage regression tests.
-- [ ] Paperless connection/authentication, previews, and explicit sync.
+- [ ] Device-test a new scan written directly into Documents, SAF image viewing, tag persistence, and manifest updates.
+- [ ] Revisit page crop, rotation, and reordering only if requested; these editing controls are currently removed.
+- [ ] Add storage regression tests for original-image preservation, tag updates, and manifest updates.
+- [x] Pulled two PDFs and manifests from the attached device and checked them with Poppler: both open and contain searchable OCR text; normalized manifest-to-PDF text matched 100% and 99.5% in order (remaining differences were whitespace/formatting).
+- [ ] Device-test a fresh scan after the Paperless sync changes; automated integration-test execution remains blocked because the Nix Flutter SDK package lacks its `integration_test/android` project.
+- [ ] Add OCR preprocessing/recognition tests, ONNX resource/performance tests, and storage regression tests.
+- [ ] Live-server hardening, Bitwarden browser-assisted sign-in, and full remote-to-local import.
 
 ### Technical validation finding
 
@@ -50,7 +56,7 @@ Build an Android-first, offline-first Paperless-ngx companion. The app must rema
 - Focus on Android and the latest Paperless-ngx release.
 - Show local documents offline; when connected, also show the remote document list.
 - Prefetch remote document metadata and previews during sync. Do not fetch a remote PDF until the user opens it. Offer an explicit option to download all previews.
-- Scan documents, retain the original page images, and allow all local document/page edits: page order, crop/rotation, title, and Paperless metadata.
+- Scan documents and retain original page images. Local metadata editing is limited to title and tags; crop, rotation, and reordering controls are deferred.
 - Run OCR locally with the bundled Indra ONNX model using `flutter_onnxruntime`; no network is used for inference.
 - Generate PDFs from scanned pages and OCR results using the Dart `pdf` package, with an invisible searchable text layer when the bundled font supports those characters.
 - Use user-accessible `Documents/Senpapera` as the primary location for original scans and page edits (not a separate backup folder). Require folder selection/persistent access during first-run setup; if revoked, require setup again before continuing. Keep only the database and transient processing state private to the app.
@@ -62,9 +68,9 @@ Build an Android-first, offline-first Paperless-ngx companion. The app must rema
 ### Local documents
 
 - The home view defaults to local documents and works without a server configured; its metadata index is local while page files live directly under `Documents/Senpapera`.
-- A document can be scanned, OCRed, and edited while offline.
-- Keep source images immutable in external storage. Page edits are stored as derived images and persistent crop bounds so originals remain recoverable and crops can be reopened at the same rectangle.
-- Store generated PDFs and OCR text alongside the document's local data. Rebuild the PDF when page edits or OCR content change.
+- A document can be scanned and OCRed offline; local metadata editing is limited to title and tags.
+- Keep source images immutable in external storage. Preserve legacy derived-page files and crop metadata for compatibility, but do not expose page editing controls for now.
+- Store generated PDFs and OCR text alongside the document's local data. Rebuild the PDF after metadata changes or OCR updates.
 - Track local/remote association, pending uploads/updates, last sync result, and errors so pending work is visible and retryable.
 
 ### Scanning, OCR, and PDF creation
@@ -112,13 +118,13 @@ Keep domain logic separated from screens so offline behavior and sync can be tes
 - `lib/services/sync/` — explicit sync orchestration, pending-operation queue, retry/conflict policy.
 - `lib/screens/` and `lib/widgets/` — local/remote lists, document editor, scan/OCR progress, connection/auth, sync status.
 
-Use a local database for document metadata, page order/crop/rotation state, OCR text, remote IDs, and pending operations. Keep image/PDF artifacts in the user-selected SAF folder and store their content URIs in the database. Keep API, scanner, OCR, PDF, and storage implementations behind interfaces for unit testing and future platform changes.
+Use a local database for document metadata including tags, legacy page edit state, OCR text, remote IDs, and pending operations. Keep image/PDF artifacts in the user-selected SAF folder and store their content URIs in the database. Keep API, scanner, OCR, PDF, and storage implementations behind interfaces for unit testing and future platform changes.
 
 ## Delivery phases
 
 ### 1. Technical validation
 
-- [ ] Verify current Paperless-ngx authentication, document upload/update, metadata, thumbnail, and on-demand PDF endpoints against the latest release.
+- [ ] Verify latest-release upload/task polling, metadata update, and update-version endpoints against a live Paperless server. Current client auth/list/thumb/download paths follow the published API docs.
 - [ ] Prototype Bitwarden-compatible browser sign-in on Android and choose the secure handoff described above.
 - [x] Confirm the scanner plugin builds with the project's Android toolchain and exposes page-image results.
 - [x] Scanner capture and private-stage import passed on device; the legacy original was migrated to external storage and verified through ADB.
@@ -134,9 +140,10 @@ Use a local database for document metadata, page order/crop/rotation state, OCR 
 - [x] Add SQLite persistence for local metadata and local-only status.
 - [x] Add mandatory SAF folder selection and direct external document storage with manifests.
 - [x] Add scanner flow that stores original images directly in the external folder before recording their content URIs.
-- [x] Add page reorder, non-destructive rotation, crop derivatives, reset-to-original, and persisted crop rectangle.
-- [ ] Device-test crop rectangle persistence and direct storage after a new scan.
-- [x] Add SAF scan-import/manifest and crop-bounds serialization tests; SQLite repository behavior and crop-editor interaction remain untested.
+- [x] Add SQLite persistence for document title and tags, plus legacy metadata migrations.
+- [ ] Device-test direct storage after a new scan and tag persistence.
+- [x] Add SAF scan-import/manifest and SQLite repository CRUD/order/migration tests.
+- [ ] Defer crop, rotation, and page-order editing controls; current document editor only allows title and tag changes.
 
 ### 3. On-device processing
 
@@ -147,22 +154,29 @@ Use a local database for document metadata, page order/crop/rotation state, OCR 
 
 ### 4. Paperless connection and remote browsing
 
-- Implement server configuration, conventional API authentication, secure credential storage, and the Bitwarden-friendly browser-assisted flow.
-- Implement remote list/metadata and thumbnail fetching, including an explicit download-all-previews action.
-- Implement remote PDF fetch only when a user opens a document.
+- [x] Add HTTPS-only server configuration, `/api/token/` authentication, and secure token storage.
+- [x] Add an explicit remote-list sync action with paginated metadata and thumbnail fetching; allow requesting all previews.
+- [x] Fetch a remote PDF only after the user selects a document and confirms the download; cache it in Documents/Senpapera.
+- [ ] Prototype the Bitwarden-compatible browser-assisted flow.
+- [ ] Verify thumbnail/PDF opening and secure credential persistence on a real Android Paperless server.
 
 ### 5. Explicit sync and hardening
 
-- Add a user-triggered sync screen/status with pending local uploads/updates, progress, retry, and clear error messages.
-- Upload new local documents and apply local edits to linked remote documents on the next sync.
-- Test offline/online transitions, duplicate/retry behavior, interrupted uploads, authentication expiry, and local-wins updates.
-- Test on real Android devices for scanning, external Documents access, crop editing, Bitwarden autofill, OCR performance, and large PDFs.
+- [x] Split Local and Paperless views; show pending local documents and an explicit Push action in the Paperless view.
+- [x] Refresh remote metadata/previews on pull-to-refresh; check each saved upload task once per refresh rather than polling continuously.
+- [x] Persist server URL, API token, and reconnect username/password in Android secure storage; sign-out clears them.
+- [x] Add Paperless diagnostics for request paths, status/duration, task polling, and sync stages without logging credentials, tokens, titles, or response bodies.
+- [x] Upload generated local PDFs and apply local title/tag edits to linked Paperless documents only during explicit sync.
+- [x] Persist upload task IDs for pull-to-refresh reconciliation; guard linked documents against syncing to a different configured server.
+- [x] Reconcile a completed upload by its unique local-PDF filename if task status lags, and skip metadata PATCH when server title/tags already match.
+- [ ] Test live Paperless behavior for interrupted uploads, duplicate/retry windows, auth expiry, tag permissions, and local-wins updates.
+- [ ] Test on real Android devices for connection, previews, on-demand PDF opening, and sync behavior.
 
 ## Acceptance criteria
 
 - The app can scan, OCR, and generate a PDF offline with no Paperless server configured.
-- Original scan images in `Documents/Senpapera` remain available after page edits.
-- Reopening the crop editor restores the last applied crop rectangle for that page.
+- Original scan images in `Documents/Senpapera` remain available after title/tag changes.
+- Local document editing is limited to title and tags; crop, rotation, and page reordering controls are not available.
 - OCR text is stored per page and is searchable/extractable from the generated PDF for supported font characters.
 - No Paperless request is made except after explicit connection/sync or an explicit remote-document open action.
 - A sync fetches metadata and previews without fetching remote PDFs; opening a remote PDF is the action that fetches it.

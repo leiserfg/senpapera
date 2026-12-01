@@ -6,6 +6,9 @@
   ...
 }:
 {
+  packages = [ pkgs.sqlite ];
+  env.LD_LIBRARY_PATH = "${pkgs.sqlite.out}/lib";
+
   android = {
     enable = true;
     platforms.version = [ "34" "35" "36" ];

@@ -1,5 +1,6 @@
 package com.leiserfg.senpapera
 
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -47,7 +48,9 @@ class MainActivity : FlutterActivity() {
                 "deleteStoredDocument" -> deleteStoredDocument(call, result)
                 "writeDocumentManifest" -> writeDocumentManifest(call, result)
                 "writeGeneratedPdf" -> writeGeneratedPdf(call, result)
+                "writeRemotePdf" -> writeRemotePdf(call, result)
                 "openPdf" -> openPdf(call, result)
+                "sharePdf" -> sharePdf(call, result)
                 else -> result.notImplemented()
             }
         }
@@ -322,6 +325,32 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun writeRemotePdf(call: MethodCall, result: MethodChannel.Result) {
+        val remoteDocumentId = call.argument<Int>("remoteDocumentId")
+        val bytes = call.argument<ByteArray>("bytes")
+        val folderName = remoteDocumentId?.let { "remote-$it" }
+        if (remoteDocumentId == null || remoteDocumentId <= 0 || bytes == null || !isSafeName(folderName)) {
+            result.error("invalid_arguments", "Remote PDF data is incomplete.", null)
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val storage = getStorageTree()
+                val documentFolder = getDocumentFolder(storage, folderName!!)
+                val uri = writeTreeDocument(
+                    storage.treeUri,
+                    documentFolder,
+                    "document.pdf",
+                    "application/pdf",
+                ) { output -> ByteArrayInputStream(bytes).use { it.copyTo(output) } }
+                runOnUiThread { result.success(uri.toString()) }
+            } catch (error: Exception) {
+                Log.e("SenpaperaStorage", "Could not cache opened remote PDF", error)
+                runOnUiThread { result.error("remote_pdf_store_failed", error.message, null) }
+            }
+        }
+    }
+
     private fun openPdf(call: MethodCall, result: MethodChannel.Result) {
         val uriValue = call.argument<String>("uri")
         if (uriValue.isNullOrBlank()) {
@@ -337,6 +366,27 @@ class MainActivity : FlutterActivity() {
             result.success(null)
         } catch (error: Exception) {
             result.error("pdf_open_failed", error.message, null)
+        }
+    }
+
+    private fun sharePdf(call: MethodCall, result: MethodChannel.Result) {
+        val uriValue = call.argument<String>("uri")
+        if (uriValue.isNullOrBlank()) {
+            result.error("invalid_arguments", "PDF URI is required.", null)
+            return
+        }
+        try {
+            val uri = Uri.parse(uriValue)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newUri(contentResolver, "Senpapera PDF", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Share PDF"))
+            result.success(null)
+        } catch (error: Exception) {
+            result.error("pdf_share_failed", error.message, null)
         }
     }
 

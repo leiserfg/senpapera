@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,7 +8,6 @@ import '../models/local_document.dart';
 import '../services/document_processing_service.dart';
 import '../services/external_document_store.dart';
 import '../widgets/stored_document_image.dart';
-import 'page_crop_screen.dart';
 
 class LocalDocumentScreen extends StatefulWidget {
   const LocalDocumentScreen({
@@ -30,9 +30,11 @@ class LocalDocumentScreen extends StatefulWidget {
 class _LocalDocumentScreenState extends State<LocalDocumentScreen> {
   LocalDocumentDetail? _detail;
   late final TextEditingController _titleController;
+  late final TextEditingController _tagsController;
   bool _loading = true;
-  bool _savingTitle = false;
+  bool _savingMetadata = false;
   bool _processing = false;
+  bool _processingError = false;
   String _processingMessage = '';
   double _processingProgress = 0;
 
@@ -40,12 +42,14 @@ class _LocalDocumentScreenState extends State<LocalDocumentScreen> {
   void initState() {
     super.initState();
     _titleController = TextEditingController();
-    _load();
+    _tagsController = TextEditingController();
+    _load().then((_) => _processIfNeeded());
   }
 
   @override
   void dispose() {
     _titleController.dispose();
+    _tagsController.dispose();
     super.dispose();
   }
 
@@ -55,58 +59,113 @@ class _LocalDocumentScreenState extends State<LocalDocumentScreen> {
     setState(() {
       _detail = detail;
       _loading = false;
-      if (detail != null) _titleController.text = detail.document.title;
+      if (detail != null) {
+        _titleController.text = detail.document.title;
+        _tagsController.text = detail.document.tags.join(', ');
+      }
     });
   }
 
-  Future<void> _saveTitle() async {
-    if (_detail == null) return;
-    setState(() => _savingTitle = true);
+  Future<void> _saveMetadata() async {
+    final current = _detail;
+    if (current == null) return;
+    final title = _titleController.text.trim().isEmpty
+        ? 'Untitled document'
+        : _titleController.text.trim();
+    final tags = _tagsController.text
+        .split(',')
+        .map((tag) => tag.trim())
+        .where((tag) => tag.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    final titleChanged = title != current.document.title;
+    final tagsChanged = !listEquals(tags, current.document.tags);
+    if (!titleChanged && !tagsChanged) {
+      _showMessage('No document details changed.');
+      return;
+    }
+
+    setState(() => _savingMetadata = true);
     try {
-      await widget.repository.updateTitle(
-        widget.documentId,
-        _titleController.text,
-      );
+      if (titleChanged) {
+        await widget.repository.updateTitle(widget.documentId, title);
+      }
+      if (tagsChanged) {
+        await widget.repository.updateTags(widget.documentId, tags);
+      }
       await _load();
       await _refreshManifest();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Title saved in Documents/Senpapera.')),
-        );
+      if (titleChanged || current.document.pdfUri == null) {
+        await _processDocument(runOcr: false);
       }
+      if (mounted) _showMessage('Title and tags saved.');
     } catch (error) {
-      _showMessage('Could not save title: $error');
+      _showMessage('Could not save document details: $error');
     } finally {
-      if (mounted) setState(() => _savingTitle = false);
+      if (mounted) setState(() => _savingMetadata = false);
     }
   }
 
-  Future<void> _processDocument() async {
-    if (!await _confirmIndraLicense() || !mounted) return;
+  Future<void> _processIfNeeded() async {
+    final detail = _detail;
+    if (detail == null ||
+        detail.pages.isEmpty ||
+        detail.document.pdfUri != null) {
+      return;
+    }
+    await _processDocument();
+  }
+
+  Future<void> _processDocument({bool runOcr = true}) async {
+    if (_processing) return;
+    final performOcr =
+        runOcr || (_detail?.pages.any((page) => page.ocrLines.isEmpty) ?? true);
+    if (performOcr && !await _confirmIndraLicense()) {
+      if (mounted) {
+        setState(() {
+          _processingError = true;
+          _processingMessage = 'OCR is waiting for license acknowledgement.';
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _processing = true;
-      _processingMessage = 'Starting local OCR…';
+      _processingError = false;
+      _processingMessage = performOcr ? 'Starting local OCR…' : 'Updating PDF…';
       _processingProgress = 0;
     });
     try {
-      final pdfUri = await widget.processingService.runOcrAndCreatePdf(
-        widget.documentId,
-        onProgress: (message, progress) {
-          if (mounted) {
-            setState(() {
-              _processingMessage = message;
-              _processingProgress = progress;
-            });
-          }
-        },
-      );
-      await _load();
-      if (mounted) {
-        _showMessage('OCR complete. PDF saved locally.');
+      void onProgress(String message, double progress) {
+        if (mounted) {
+          setState(() {
+            _processingMessage = message;
+            _processingProgress = progress;
+          });
+        }
       }
+
+      final pdfUri = performOcr
+          ? await widget.processingService.runOcrAndCreatePdf(
+              widget.documentId,
+              onProgress: onProgress,
+            )
+          : await widget.processingService.createPdfFromStoredOcr(
+              widget.documentId,
+              onProgress: onProgress,
+            );
       if (pdfUri.isEmpty) throw StateError('PDF was not saved.');
+      await _load();
+      if (mounted) _showMessage('PDF saved locally.');
     } catch (error) {
-      if (mounted) _showMessage('Could not process document: $error');
+      if (mounted) {
+        setState(() {
+          _processingError = true;
+          _processingMessage = 'Processing failed: $error';
+        });
+        _showMessage('Could not process document: $error');
+      }
     } finally {
       if (mounted) setState(() => _processing = false);
     }
@@ -159,80 +218,12 @@ class _LocalDocumentScreenState extends State<LocalDocumentScreen> {
     }
   }
 
-  Future<void> _rotate(LocalDocumentPage page) async {
-    await widget.repository.updatePageRotation(
-      page.id,
-      page.rotationDegrees + 90,
-    );
-    await _load();
-    await _refreshManifest();
-  }
-
-  Future<void> _crop(LocalDocumentPage page) async {
-    try {
-      final imageBytes = await widget.documentStore.readBytes(page.originalUri);
-      if (!mounted) return;
-      final cropped = await Navigator.of(context).push<CropPageEdit>(
-        MaterialPageRoute<CropPageEdit>(
-          builder: (_) => PageCropScreen(
-            imageBytes: imageBytes,
-            rotationDegrees: page.rotationDegrees,
-            initialBounds: page.cropBounds,
-          ),
-        ),
-      );
-      if (cropped == null || !mounted) return;
-
-      final editedUri = await widget.documentStore.saveEditedPage(
-        documentId: widget.documentId,
-        pageId: page.id,
-        bytes: cropped.imageBytes,
-      );
-      await widget.repository.savePageEdit(
-        page.id,
-        editedUri,
-        cropped.bounds,
-        page.rotationDegrees,
-      );
-      await _load();
-      await _refreshManifest();
-      if (mounted) _showMessage('Crop saved. Original scan is unchanged.');
-    } catch (error) {
-      _showMessage('Could not save crop: $error');
-    }
-  }
-
-  Future<void> _resetPage(LocalDocumentPage page) async {
-    final editedUri = page.editedUri;
-    if (editedUri == null) return;
-    try {
-      await widget.repository.resetPageEdit(page.id);
-      await widget.documentStore.deleteFile(editedUri);
-      await _load();
-      await _refreshManifest();
-      if (mounted) _showMessage('Page restored to the original scan.');
-    } catch (error) {
-      _showMessage('Could not restore the original page: $error');
-    }
-  }
-
   Future<void> _refreshManifest() async {
     try {
       await widget.documentStore.refreshManifest(widget.documentId);
     } catch (error) {
       if (mounted) _showMessage('Page saved; manifest update failed: $error');
     }
-  }
-
-  Future<void> _reorder(int oldIndex, int newIndex) async {
-    final pages = _detail?.pages;
-    if (pages == null) return;
-    final ids = pages.map((page) => page.id).toList();
-    final moved = ids.removeAt(oldIndex);
-    ids.insert(newIndex, moved);
-    await widget.repository.reorderPages(widget.documentId, ids);
-    await _load();
-    await _refreshManifest();
   }
 
   void _showMessage(String message) {
@@ -253,31 +244,43 @@ class _LocalDocumentScreenState extends State<LocalDocumentScreen> {
               child: Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
-                    child: Row(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                    child: Column(
                       children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _titleController,
-                            textInputAction: TextInputAction.done,
-                            onSubmitted: (_) => _saveTitle(),
-                            decoration: const InputDecoration(
-                              labelText: 'Document title',
-                              border: OutlineInputBorder(),
-                            ),
+                        TextField(
+                          controller: _titleController,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Document title',
+                            border: OutlineInputBorder(),
                           ),
                         ),
-                        IconButton(
-                          tooltip: 'Save title',
-                          onPressed: _savingTitle ? null : _saveTitle,
-                          icon: _savingTitle
-                              ? const SizedBox.square(
-                                  dimension: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.save_outlined),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _tagsController,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _saveMetadata(),
+                          decoration: const InputDecoration(
+                            labelText: 'Tags',
+                            hintText: 'Separate tags with commas',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: FilledButton.icon(
+                            onPressed: _savingMetadata ? null : _saveMetadata,
+                            icon: _savingMetadata
+                                ? const SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.save_outlined),
+                            label: const Text('Save details'),
+                          ),
                         ),
                       ],
                     ),
@@ -289,20 +292,14 @@ class _LocalDocumentScreenState extends State<LocalDocumentScreen> {
                       runSpacing: 4,
                       alignment: WrapAlignment.center,
                       children: [
-                        FilledButton.icon(
-                          onPressed: _processing ? null : _processDocument,
-                          icon: _processing
-                              ? const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.document_scanner_outlined),
-                          label: Text(
-                            _processing ? 'Processing…' : 'OCR + create PDF',
+                        if (_processingError)
+                          OutlinedButton.icon(
+                            onPressed: _processing
+                                ? null
+                                : () => _processDocument(),
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Retry OCR + PDF'),
                           ),
-                        ),
                         if (detail.document.pdfUri != null)
                           OutlinedButton.icon(
                             onPressed: () => _openPdf(detail.document.pdfUri!),
@@ -331,20 +328,18 @@ class _LocalDocumentScreenState extends State<LocalDocumentScreen> {
                       children: [
                         Text('${detail.pages.length} pages'),
                         const Spacer(),
-                        const Text('Drag to reorder · crop or rotate'),
+                        const Text('Scanned pages'),
                       ],
                     ),
                   ),
                   const SizedBox(height: 8),
                   Expanded(
-                    child: ReorderableListView.builder(
+                    child: ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                       itemCount: detail.pages.length,
-                      onReorderItem: _reorder,
                       itemBuilder: (context, index) {
                         final page = detail.pages[index];
                         return Card(
-                          key: ValueKey(page.id),
                           clipBehavior: Clip.antiAlias,
                           child: Row(
                             children: [
@@ -375,31 +370,6 @@ class _LocalDocumentScreenState extends State<LocalDocumentScreen> {
                                     ],
                                   ),
                                 ),
-                              ),
-                              Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    tooltip: 'Crop page',
-                                    onPressed: () => _crop(page),
-                                    icon: const Icon(Icons.crop),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Rotate page clockwise',
-                                    onPressed: () => _rotate(page),
-                                    icon: const Icon(Icons.rotate_right),
-                                  ),
-                                  if (page.editedUri != null)
-                                    IconButton(
-                                      tooltip: 'Restore original page',
-                                      onPressed: () => _resetPage(page),
-                                      icon: const Icon(Icons.restore),
-                                    ),
-                                ],
-                              ),
-                              const Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 8),
-                                child: Icon(Icons.drag_handle),
                               ),
                             ],
                           ),

@@ -10,15 +10,14 @@ import 'local_document_repository.dart';
 class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
   SqfliteLocalDocumentRepository({
     DatabaseFactory? databaseFactory,
-    Future<String> Function()? databasePathProvider,
-  }) : _databaseFactory = databaseFactory ?? databaseFactorySqflitePlugin,
-       _databasePathProvider = databasePathProvider;
+    this.databasePathProvider,
+  }) : _databaseFactory = databaseFactory ?? databaseFactorySqflitePlugin;
 
   static const _databaseName = 'senpapera.db';
-  static const _databaseVersion = 4;
+  static const _databaseVersion = 6;
 
   final DatabaseFactory _databaseFactory;
-  final Future<String> Function()? _databasePathProvider;
+  final Future<String> Function()? databasePathProvider;
   Database? _database;
 
   Future<void> close() async {
@@ -29,30 +28,31 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
 
   Future<Database> get _db async {
     if (_database != null) return _database!;
-    final path = _databasePathProvider == null
-        ? p.join(
-            (await getApplicationDocumentsDirectory()).path,
-            _databaseName,
-          )
-        : await _databasePathProvider();
+    final pathProvider = databasePathProvider;
+    final path = pathProvider == null
+        ? p.join((await getApplicationDocumentsDirectory()).path, _databaseName)
+        : await pathProvider();
     _database = await _databaseFactory.openDatabase(
       path,
       options: OpenDatabaseOptions(
-      version: _databaseVersion,
-      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-      onCreate: (db, version) async {
-        await db.execute('''
+        version: _databaseVersion,
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+        onCreate: (db, version) async {
+          await db.execute('''
             CREATE TABLE documents (
               id TEXT PRIMARY KEY,
               title TEXT NOT NULL,
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL,
               remote_id INTEGER,
+              remote_task_id TEXT,
+              remote_server_url TEXT,
               pdf_uri TEXT,
+              tags TEXT NOT NULL DEFAULT '[]',
               sync_state TEXT NOT NULL DEFAULT 'localOnly'
             )
           ''');
-        await db.execute('''
+          await db.execute('''
             CREATE TABLE document_pages (
               id TEXT PRIMARY KEY,
               document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -64,29 +64,42 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
               ocr_lines TEXT
             )
           ''');
-        await db.execute(
-          'CREATE INDEX document_pages_document_order '
-          'ON document_pages(document_id, sort_order)',
-        );
-      },
-      onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) {
           await db.execute(
-            'ALTER TABLE document_pages ADD COLUMN edited_path TEXT',
+            'CREATE INDEX document_pages_document_order '
+            'ON document_pages(document_id, sort_order)',
           );
-        }
-        if (oldVersion < 3) {
-          await db.execute(
-            'ALTER TABLE document_pages ADD COLUMN crop_rect TEXT',
-          );
-        }
-        if (oldVersion < 4) {
-          await db.execute('ALTER TABLE documents ADD COLUMN pdf_uri TEXT');
-          await db.execute(
-            'ALTER TABLE document_pages ADD COLUMN ocr_lines TEXT',
-          );
-        }
-      },
+        },
+        onUpgrade: (db, oldVersion, newVersion) async {
+          if (oldVersion < 2) {
+            await db.execute(
+              'ALTER TABLE document_pages ADD COLUMN edited_path TEXT',
+            );
+          }
+          if (oldVersion < 3) {
+            await db.execute(
+              'ALTER TABLE document_pages ADD COLUMN crop_rect TEXT',
+            );
+          }
+          if (oldVersion < 4) {
+            await db.execute('ALTER TABLE documents ADD COLUMN pdf_uri TEXT');
+            await db.execute(
+              'ALTER TABLE document_pages ADD COLUMN ocr_lines TEXT',
+            );
+          }
+          if (oldVersion < 5) {
+            await db.execute(
+              "ALTER TABLE documents ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
+            );
+          }
+          if (oldVersion < 6) {
+            await db.execute(
+              'ALTER TABLE documents ADD COLUMN remote_task_id TEXT',
+            );
+            await db.execute(
+              'ALTER TABLE documents ADD COLUMN remote_server_url TEXT',
+            );
+          }
+        },
       ),
     );
     return _database!;
@@ -137,6 +150,81 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
   }
 
   @override
+  Future<void> deleteDocument(String id) async {
+    final db = await _db;
+    await db.delete('documents', where: 'id = ?', whereArgs: [id]);
+  }
+
+  @override
+  Future<List<LocalDocument>> listPendingSyncDocuments() async {
+    final documents = await listDocuments();
+    return documents
+        .where(
+          (document) =>
+              document.syncState == 'localOnly' ||
+              document.syncState == 'pendingUpdate' ||
+              document.syncState == 'uploading',
+        )
+        .toList(growable: false);
+  }
+
+  @override
+  Future<void> setRemoteTaskId(
+    String id,
+    String? taskId, {
+    String? serverUrl,
+  }) async {
+    final db = await _db;
+    await db.update(
+      'documents',
+      {
+        'remote_task_id': taskId,
+        'remote_server_url': taskId == null ? null : serverUrl,
+        'sync_state': taskId == null ? 'localOnly' : 'uploading',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  @override
+  Future<void> setRemoteDocumentId(
+    String id,
+    int remoteId,
+    String serverUrl,
+  ) async {
+    final db = await _db;
+    await db.update(
+      'documents',
+      {
+        'remote_id': remoteId,
+        'remote_task_id': null,
+        'remote_server_url': serverUrl,
+        'sync_state': 'pendingUpdate',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  @override
+  Future<void> markDocumentSynced(String id) async {
+    final db = await _db;
+    await db.update(
+      'documents',
+      {
+        'sync_state': 'synced',
+        'remote_task_id': null,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  @override
   Future<void> createDocument({
     required String id,
     required String title,
@@ -170,18 +258,71 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
 
   @override
   Future<void> updateTitle(String id, String title) async {
+    final normalizedTitle = title.trim().isEmpty
+        ? 'Untitled document'
+        : title.trim();
     final db = await _db;
     await db.transaction((txn) async {
+      final rows = await txn.query(
+        'documents',
+        columns: ['title'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty || rows.single['title'] == normalizedTitle) return;
       await txn.update(
         'documents',
         {
-          'title': title.trim().isEmpty ? 'Untitled document' : title.trim(),
+          'title': normalizedTitle,
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         },
         where: 'id = ?',
         whereArgs: [id],
       );
       await _markEdited(txn, id);
+    });
+  }
+
+  @override
+  Future<void> updateTags(String id, List<String> tags) async {
+    final normalizedTags = tags
+        .map((tag) => tag.trim())
+        .where((tag) => tag.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    final db = await _db;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'documents',
+        columns: ['tags'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      final currentTags = rows.isEmpty || rows.single['tags'] == null
+          ? const <String>[]
+          : List<String>.from(
+              jsonDecode(rows.single['tags']! as String) as List,
+            );
+      if (rows.isEmpty || _sameStrings(currentTags, normalizedTags)) return;
+      await txn.update(
+        'documents',
+        {
+          'tags': jsonEncode(normalizedTags),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await txn.rawUpdate(
+        '''
+        UPDATE documents
+        SET sync_state = CASE WHEN remote_id IS NULL THEN 'localOnly' ELSE 'pendingUpdate' END
+        WHERE id = ?
+        ''',
+        [id],
+      );
     });
   }
 
@@ -338,7 +479,10 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
         whereArgs: [documentId],
       );
       final existing = rows.map((row) => row['id']! as String).toSet();
-      if (existing.length != pageIds.length || !existing.containsAll(pageIds)) {
+      final requested = pageIds.toSet();
+      if (existing.length != pageIds.length ||
+          requested.length != pageIds.length ||
+          !existing.containsAll(requested)) {
         throw ArgumentError(
           'The page order must contain each document page once.',
         );
@@ -363,6 +507,14 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
     });
   }
 
+  bool _sameStrings(List<String> first, List<String> second) {
+    if (first.length != second.length) return false;
+    for (var index = 0; index < first.length; index++) {
+      if (first[index] != second[index]) return false;
+    }
+    return true;
+  }
+
   Future<void> _markEdited(Transaction txn, String documentId) async {
     await txn.rawUpdate(
       '''
@@ -385,6 +537,11 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
     previewUri: row['preview_path'] as String?,
     pdfUri: row['pdf_uri'] as String?,
     remoteId: row['remote_id'] as int?,
+    remoteTaskId: row['remote_task_id'] as String?,
+    remoteServerUrl: row['remote_server_url'] as String?,
+    tags: row['tags'] == null
+        ? const []
+        : List<String>.from(jsonDecode(row['tags']! as String) as List),
     syncState: row['sync_state']! as String,
   );
 

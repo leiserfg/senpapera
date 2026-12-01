@@ -9,9 +9,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  crop_your_image: ^2.0.1
   flutter_doc_scanner: ^0.0.21
   flutter_onnxruntime: ^1.10.0
+  flutter_secure_storage: ^11.2.0
+  http: ^1.6.0
   image: ^4.13.1
   path: ^1.9.1
   path_provider: ^2.1.6
@@ -24,7 +25,8 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-  sqflite_common_ffi: ^2.4.7
+  sqflite_common_ffi: 2.3.5
+  sqlite3: 2.9.4
 
 flutter:
   uses-material-design: true
