@@ -1,6 +1,6 @@
 # Senpapera
 
-A clean Flutter starter app. The Android and devenv configuration from the original project is retained.
+An Android-first, offline-first Paperless-ngx companion. The app currently supports local scanned documents, retains original page images, and allows local title, order, and rotation edits. Paperless connection, OCR, PDF generation, and public-folder export are not implemented yet; progress is tracked in [`PLAN.md`](PLAN.md).
 
 ## Development
 
@@ -10,5 +10,3 @@ devenv shell -- flutter run
 devenv shell -- flutter test
 devenv shell -- flutter build apk --debug
 ```
-
-Replace the starter UI in `lib/main.dart` and add your app's dependencies, assets, and permissions as needed.
