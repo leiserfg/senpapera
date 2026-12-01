@@ -1,25 +1,43 @@
+import 'dart:convert';
+
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:uuid/uuid.dart';
 
 import '../models/local_document.dart';
 import 'local_document_repository.dart';
 
 class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
-  SqfliteLocalDocumentRepository();
+  SqfliteLocalDocumentRepository({
+    DatabaseFactory? databaseFactory,
+    Future<String> Function()? databasePathProvider,
+  }) : _databaseFactory = databaseFactory ?? databaseFactorySqflitePlugin,
+       _databasePathProvider = databasePathProvider;
 
   static const _databaseName = 'senpapera.db';
-  static const _databaseVersion = 1;
+  static const _databaseVersion = 4;
 
+  final DatabaseFactory _databaseFactory;
+  final Future<String> Function()? _databasePathProvider;
   Database? _database;
+
+  Future<void> close() async {
+    final database = _database;
+    _database = null;
+    await database?.close();
+  }
 
   Future<Database> get _db async {
     if (_database != null) return _database!;
-    final directory = await getApplicationDocumentsDirectory();
-    final path = p.join(directory.path, _databaseName);
-    _database = await openDatabase(
+    final path = _databasePathProvider == null
+        ? p.join(
+            (await getApplicationDocumentsDirectory()).path,
+            _databaseName,
+          )
+        : await _databasePathProvider();
+    _database = await _databaseFactory.openDatabase(
       path,
+      options: OpenDatabaseOptions(
       version: _databaseVersion,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
@@ -30,6 +48,7 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL,
               remote_id INTEGER,
+              pdf_uri TEXT,
               sync_state TEXT NOT NULL DEFAULT 'localOnly'
             )
           ''');
@@ -39,7 +58,10 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
               document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
               sort_order INTEGER NOT NULL,
               original_path TEXT NOT NULL,
-              rotation_degrees INTEGER NOT NULL DEFAULT 0
+              rotation_degrees INTEGER NOT NULL DEFAULT 0,
+              edited_path TEXT,
+              crop_rect TEXT,
+              ocr_lines TEXT
             )
           ''');
         await db.execute(
@@ -47,6 +69,25 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
           'ON document_pages(document_id, sort_order)',
         );
       },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute(
+            'ALTER TABLE document_pages ADD COLUMN edited_path TEXT',
+          );
+        }
+        if (oldVersion < 3) {
+          await db.execute(
+            'ALTER TABLE document_pages ADD COLUMN crop_rect TEXT',
+          );
+        }
+        if (oldVersion < 4) {
+          await db.execute('ALTER TABLE documents ADD COLUMN pdf_uri TEXT');
+          await db.execute(
+            'ALTER TABLE document_pages ADD COLUMN ocr_lines TEXT',
+          );
+        }
+      },
+      ),
     );
     return _database!;
   }
@@ -99,10 +140,11 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
   Future<void> createDocument({
     required String id,
     required String title,
-    required List<String> originalPagePaths,
+    required List<String> pageIds,
+    required List<String> originalPageUris,
   }) async {
-    if (originalPagePaths.isEmpty) {
-      throw ArgumentError.value(originalPagePaths, 'originalPagePaths');
+    if (originalPageUris.isEmpty || pageIds.length != originalPageUris.length) {
+      throw ArgumentError('Every stored original image must have a page id.');
     }
     final db = await _db;
     final now = DateTime.now().toUtc().toIso8601String();
@@ -114,12 +156,12 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
         'updated_at': now,
         'sync_state': 'localOnly',
       });
-      for (var index = 0; index < originalPagePaths.length; index++) {
+      for (var index = 0; index < originalPageUris.length; index++) {
         await txn.insert('document_pages', {
-          'id': const Uuid().v4(),
+          'id': pageIds[index],
           'document_id': id,
           'sort_order': index,
-          'original_path': originalPagePaths[index],
+          'original_path': originalPageUris[index],
           'rotation_degrees': 0,
         });
       }
@@ -159,6 +201,125 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
       await txn.update(
         'document_pages',
         {'rotation_degrees': normalized},
+        where: 'id = ?',
+        whereArgs: [pageId],
+      );
+      await _markEdited(txn, rows.single['document_id']! as String);
+    });
+  }
+
+  @override
+  Future<void> savePageEdit(
+    String pageId,
+    String editedUri,
+    CropBounds cropBounds,
+    int rotationDegrees,
+  ) async {
+    await _updatePageEdit(
+      pageId,
+      editedUri: editedUri,
+      cropBounds: cropBounds,
+      rotationDegrees: rotationDegrees,
+    );
+  }
+
+  @override
+  Future<void> resetPageEdit(String pageId) async {
+    await _updatePageEdit(
+      pageId,
+      editedUri: null,
+      cropBounds: null,
+      rotationDegrees: 0,
+    );
+  }
+
+  Future<void> _updatePageEdit(
+    String pageId, {
+    required String? editedUri,
+    required CropBounds? cropBounds,
+    required int rotationDegrees,
+  }) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'document_pages',
+        columns: ['document_id'],
+        where: 'id = ?',
+        whereArgs: [pageId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      await txn.update(
+        'document_pages',
+        {
+          'edited_path': editedUri,
+          'crop_rect': cropBounds == null
+              ? null
+              : jsonEncode(cropBounds.toJson()),
+          'rotation_degrees': rotationDegrees,
+        },
+        where: 'id = ?',
+        whereArgs: [pageId],
+      );
+      await _markEdited(txn, rows.single['document_id']! as String);
+    });
+  }
+
+  @override
+  Future<void> savePageOcr(String pageId, List<OcrTextLine> lines) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'document_pages',
+        columns: ['document_id'],
+        where: 'id = ?',
+        whereArgs: [pageId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      await txn.update(
+        'document_pages',
+        {'ocr_lines': jsonEncode(lines.map((line) => line.toJson()).toList())},
+        where: 'id = ?',
+        whereArgs: [pageId],
+      );
+      await _markEdited(txn, rows.single['document_id']! as String);
+    });
+  }
+
+  @override
+  Future<void> setDocumentPdfUri(String documentId, String? pdfUri) async {
+    final db = await _db;
+    await db.update(
+      'documents',
+      {
+        'pdf_uri': pdfUri,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [documentId],
+    );
+  }
+
+  @override
+  Future<void> updatePageStorageUris({
+    required String pageId,
+    required String originalUri,
+    String? editedUri,
+  }) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'document_pages',
+        columns: ['document_id'],
+        where: 'id = ?',
+        whereArgs: [pageId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      await txn.update(
+        'document_pages',
+        {'original_path': originalUri, 'edited_path': editedUri},
         where: 'id = ?',
         whereArgs: [pageId],
       );
@@ -207,7 +368,8 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
       '''
       UPDATE documents
       SET updated_at = ?,
-          sync_state = CASE WHEN remote_id IS NULL THEN 'localOnly' ELSE 'pendingUpdate' END
+          sync_state = CASE WHEN remote_id IS NULL THEN 'localOnly' ELSE 'pendingUpdate' END,
+      pdf_uri = NULL
       WHERE id = ?
       ''',
       [DateTime.now().toUtc().toIso8601String(), documentId],
@@ -220,7 +382,8 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
     createdAt: DateTime.parse(row['created_at']! as String),
     updatedAt: DateTime.parse(row['updated_at']! as String),
     pageCount: row['page_count']! as int,
-    previewPath: row['preview_path'] as String?,
+    previewUri: row['preview_path'] as String?,
+    pdfUri: row['pdf_uri'] as String?,
     remoteId: row['remote_id'] as int?,
     syncState: row['sync_state']! as String,
   );
@@ -229,7 +392,22 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
     id: row['id']! as String,
     documentId: row['document_id']! as String,
     sortOrder: row['sort_order']! as int,
-    originalPath: row['original_path']! as String,
+    originalUri: row['original_path']! as String,
     rotationDegrees: row['rotation_degrees']! as int,
+    editedUri: row['edited_path'] as String?,
+    cropBounds: row['crop_rect'] == null
+        ? null
+        : CropBounds.fromJson(
+            jsonDecode(row['crop_rect']! as String) as Map<String, dynamic>,
+          ),
+    ocrLines: row['ocr_lines'] == null
+        ? const []
+        : (jsonDecode(row['ocr_lines']! as String) as List<dynamic>)
+              .map(
+                (line) => OcrTextLine.fromJson(
+                  Map<String, dynamic>.from(line as Map),
+                ),
+              )
+              .toList(growable: false),
   );
 }

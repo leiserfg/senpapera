@@ -1,21 +1,26 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../data/local_document_repository.dart';
 import '../models/local_document.dart';
+import '../services/document_processing_service.dart';
+import '../services/external_document_store.dart';
 import '../services/scan_service.dart';
+import '../widgets/stored_document_image.dart';
 import 'local_document_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     required this.repository,
+    required this.documentStore,
     required this.scanService,
+    required this.processingService,
     super.key,
   });
 
   final LocalDocumentRepository repository;
+  final ExternalDocumentStore documentStore;
   final ScanService scanService;
+  final DocumentProcessingService processingService;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -55,6 +60,8 @@ class _HomeScreenState extends State<HomeScreen> {
           builder: (_) => LocalDocumentScreen(
             documentId: id,
             repository: widget.repository,
+            documentStore: widget.documentStore,
+            processingService: widget.processingService,
           ),
         ),
       );
@@ -117,12 +124,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (context, index) => _DocumentCard(
                         document: _documents[index],
+                        documentStore: widget.documentStore,
                         onTap: () async {
                           await Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) => LocalDocumentScreen(
                                 documentId: _documents[index].id,
                                 repository: widget.repository,
+                                documentStore: widget.documentStore,
+                                processingService: widget.processingService,
                               ),
                             ),
                           );
@@ -146,30 +156,29 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class _DocumentCard extends StatelessWidget {
-  const _DocumentCard({required this.document, required this.onTap});
+  const _DocumentCard({
+    required this.document,
+    required this.documentStore,
+    required this.onTap,
+  });
 
   final LocalDocument document;
+  final ExternalDocumentStore documentStore;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final previewPath = document.previewPath;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: ListTile(
         onTap: onTap,
         contentPadding: const EdgeInsets.all(12),
-        leading: SizedBox(
+        leading: StoredDocumentImage(
+          documentStore: documentStore,
+          uri: document.previewUri,
+          fit: BoxFit.cover,
           width: 58,
           height: 72,
-          child: previewPath == null
-              ? const Icon(Icons.description_outlined, size: 36)
-              : Image.file(
-                  File(previewPath),
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) =>
-                      const Icon(Icons.broken_image_outlined, size: 36),
-                ),
         ),
         title: Text(
           document.title,
@@ -178,7 +187,7 @@ class _DocumentCard extends StatelessWidget {
         ),
         subtitle: Text(
           '${document.pageCount} ${document.pageCount == 1 ? 'page' : 'pages'} · '
-          'Local · ${_formatDate(document.updatedAt)}',
+          'On device · ${_formatDate(document.updatedAt)}',
         ),
         trailing: const Icon(Icons.chevron_right),
       ),

@@ -1,12 +1,8 @@
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/local_document_repository.dart';
+import 'external_document_store.dart';
 
 abstract interface class ScanService {
   Future<String?> scanAndImport();
@@ -14,15 +10,13 @@ abstract interface class ScanService {
 
 class FlutterDocumentScanService implements ScanService {
   FlutterDocumentScanService({
-    required this._repository,
+    required this.repository,
+    required this.documentStore,
     FlutterDocScanner? scanner,
   }) : _scanner = scanner ?? FlutterDocScanner();
 
-  static const _imageImportChannel = MethodChannel(
-    'com.leiserfg.senpapera/scanned_images',
-  );
-
-  final LocalDocumentRepository _repository;
+  final LocalDocumentRepository repository;
+  final ExternalDocumentStore documentStore;
   final FlutterDocScanner _scanner;
 
   @override
@@ -33,31 +27,24 @@ class FlutterDocumentScanService implements ScanService {
       throw const FormatException('The scanner returned no page images.');
     }
 
-    final id = const Uuid().v4();
-    final appDocuments = await getApplicationDocumentsDirectory();
-    final originalsDirectory = Directory(
-      p.join(appDocuments.path, 'documents', id, 'originals'),
+    final documentId = const Uuid().v4();
+    final pageIds = List.generate(scan.images.length, (_) => const Uuid().v4());
+    final storedUris = await documentStore.storeScannedPages(
+      documentId: documentId,
+      pageIds: pageIds,
+      scannerUris: scan.images,
     );
-    await originalsDirectory.create(recursive: true);
-
     try {
-      final copiedPaths = await _imageImportChannel.invokeListMethod<String>(
-        'copyScannedImages',
-        {'uris': scan.images, 'destinationDirectory': originalsDirectory.path},
-      );
-      if (copiedPaths == null || copiedPaths.isEmpty) {
-        throw StateError(
-          'The scanner images could not be copied into storage.',
-        );
-      }
-      await _repository.createDocument(
-        id: id,
+      await repository.createDocument(
+        id: documentId,
         title: 'Untitled document',
-        originalPagePaths: copiedPaths,
+        pageIds: pageIds,
+        originalPageUris: storedUris,
       );
-      return id;
+      await documentStore.refreshManifest(documentId);
+      return documentId;
     } catch (_) {
-      await originalsDirectory.parent.delete(recursive: true);
+      await documentStore.deleteDocument(documentId);
       rethrow;
     }
   }

@@ -1,15 +1,30 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:senpapera/data/local_document_repository.dart';
-import 'package:senpapera/main.dart';
+import 'package:senpapera/screens/home_screen.dart';
+import 'package:senpapera/services/document_processing_service.dart';
+import 'package:senpapera/services/external_document_store.dart';
+import 'package:senpapera/services/indra_ocr_service.dart';
+import 'package:senpapera/services/pdf_generation_service.dart';
 import 'package:senpapera/models/local_document.dart';
 import 'package:senpapera/services/scan_service.dart';
 
 void main() {
   testWidgets('shows an offline local-documents screen', (tester) async {
+    final repository = _MemoryDocumentRepository();
     await tester.pumpWidget(
-      SenpaperaApp(
-        repository: _MemoryDocumentRepository(),
-        scanService: _NoopScanService(),
+      MaterialApp(
+        home: HomeScreen(
+          repository: repository,
+          documentStore: ExternalDocumentStore(repository: repository),
+          scanService: _NoopScanService(),
+          processingService: DocumentProcessingService(
+            repository: repository,
+            documentStore: ExternalDocumentStore(repository: repository),
+            ocrService: IndraOcrService(),
+            pdfService: PdfGenerationService(),
+          ),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -37,7 +52,8 @@ class _MemoryDocumentRepository implements LocalDocumentRepository {
   Future<void> createDocument({
     required String id,
     required String title,
-    required List<String> originalPagePaths,
+    required List<String> pageIds,
+    required List<String> originalPageUris,
   }) async {}
 
   @override
@@ -45,6 +61,30 @@ class _MemoryDocumentRepository implements LocalDocumentRepository {
 
   @override
   Future<void> updatePageRotation(String pageId, int rotationDegrees) async {}
+
+  @override
+  Future<void> savePageEdit(
+    String pageId,
+    String editedUri,
+    CropBounds cropBounds,
+    int rotationDegrees,
+  ) async {}
+
+  @override
+  Future<void> resetPageEdit(String pageId) async {}
+
+  @override
+  Future<void> savePageOcr(String pageId, List<OcrTextLine> lines) async {}
+
+  @override
+  Future<void> setDocumentPdfUri(String documentId, String? pdfUri) async {}
+
+  @override
+  Future<void> updatePageStorageUris({
+    required String pageId,
+    required String originalUri,
+    String? editedUri,
+  }) async {}
 
   @override
   Future<void> reorderPages(String documentId, List<String> pageIds) async {}

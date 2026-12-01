@@ -1,0 +1,14 @@
+Indra OCR 1.2.0 model assets
+
+Source: https://huggingface.co/datalab-to/indra-ocr
+Pinned repository revision: a04fa100e778192aa54d040a983983c6d3ee4ce5
+License: see LICENSE in this folder (AI Pubs OpenRAIL-M, modified).
+
+Bundled ONNX files are the detector, base/CJK/RTL/world line recognizers, and
+script router. Math, table verification, handwriting-specialist, and language
+model assets are not included in this initial on-device OCR implementation.
+The app implements a Dart preprocessing/inference/postprocessing pipeline around
+the bundled models; it is not the upstream Python `indra-ocr` package.
+
+Model author: Datalab
+Model card: https://huggingface.co/datalab-to/indra-ocr
