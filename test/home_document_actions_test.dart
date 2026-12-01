@@ -82,6 +82,7 @@ void main() {
       expect(repository.deleted, isFalse);
       expect(storageDeletions, 0);
       expect(find.text('Annual report'), findsOneWidget);
+      expect(find.textContaining('Report body text appears'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Delete document'));
       await tester.pumpAndSettle();
@@ -136,6 +137,8 @@ class _MemoryRepository implements LocalDocumentRepository {
     pageCount: 1,
     previewUri: 'content://documents/doc-1/originals/page-1.jpg',
     pdfUri: 'content://documents/doc-1/document.pdf',
+    tags: const ['finance'],
+    ocrText: 'Report body text appears in local list.',
     syncState: 'localOnly',
   );
 

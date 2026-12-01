@@ -70,6 +70,7 @@ void main() {
     expect(editedPage.cropBounds!.left, 12.5);
     expect(editedPage.cropBounds!.height, 420);
     expect(editedPage.ocrLines.single.text, 'Invoice 42');
+    expect((await repo.listDocuments()).single.ocrText, 'Invoice 42');
 
     await repo.close();
     final reopened = repository('documents.db');
@@ -239,6 +240,7 @@ void main() {
       expect(beforeEdit.pages.single.ocrLines, isEmpty);
       expect(beforeEdit.document.pdfUri, isNull);
       expect(beforeEdit.document.tags, isEmpty);
+      expect((await repo.listDocuments()).single.ocrText, isEmpty);
 
       await repo.savePageEdit(
         'legacy-page',

@@ -11,6 +11,7 @@ class LocalDocument {
     this.remoteTaskId,
     this.remoteServerUrl,
     this.tags = const [],
+    this.ocrText = '',
     required this.syncState,
   });
 
@@ -25,6 +26,7 @@ class LocalDocument {
   final String? remoteTaskId;
   final String? remoteServerUrl;
   final List<String> tags;
+  final String ocrText;
   final String syncState;
 }
 

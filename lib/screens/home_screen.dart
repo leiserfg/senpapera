@@ -423,12 +423,28 @@ class _DocumentCard extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-        subtitle: Text(
-          '${document.pageCount} ${document.pageCount == 1 ? 'page' : 'pages'} · '
-          '$syncLabel · ${_formatDate(document.updatedAt)}'
-          '${document.tags.isEmpty ? '' : '\n${document.tags.join(', ')}'}',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${document.pageCount} ${document.pageCount == 1 ? 'page' : 'pages'} · '
+              '$syncLabel · ${_formatDate(document.updatedAt)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (document.tags.isNotEmpty)
+              Text(
+                document.tags.join(', '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            if (document.ocrText.trim().isNotEmpty)
+              Text(
+                'OCR: ${document.ocrText.replaceAll(RegExp(r'\s+'), ' ').trim()}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+          ],
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,

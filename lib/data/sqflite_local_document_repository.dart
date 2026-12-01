@@ -118,7 +118,65 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
       FROM documents
       ORDER BY updated_at DESC
     ''');
-    return rows.map(_documentFromRow).toList(growable: false);
+    final documents = rows.map(_documentFromRow).toList(growable: false);
+    if (documents.isEmpty) return documents;
+
+    final textByDocument = <String, List<String>>{};
+    for (var start = 0; start < documents.length; start += 400) {
+      final batch = documents.skip(start).take(400).toList(growable: false);
+      final ids = batch.map((document) => document.id).toList();
+      final pageRows = await db.query(
+        'document_pages',
+        columns: ['document_id', 'ocr_lines'],
+        where:
+            'document_id IN (${List<String>.filled(ids.length, '?').join(',')}) AND ocr_lines IS NOT NULL',
+        whereArgs: ids,
+        orderBy: 'document_id, sort_order',
+      );
+      for (final row in pageRows) {
+        final pageText = _ocrText(row['ocr_lines']);
+        if (pageText.isEmpty) continue;
+        textByDocument
+            .putIfAbsent(row['document_id']! as String, () => [])
+            .add(pageText);
+      }
+    }
+
+    return documents
+        .map(
+          (document) => LocalDocument(
+            id: document.id,
+            title: document.title,
+            createdAt: document.createdAt,
+            updatedAt: document.updatedAt,
+            pageCount: document.pageCount,
+            previewUri: document.previewUri,
+            pdfUri: document.pdfUri,
+            remoteId: document.remoteId,
+            remoteTaskId: document.remoteTaskId,
+            remoteServerUrl: document.remoteServerUrl,
+            tags: document.tags,
+            ocrText: textByDocument[document.id]?.join('\n') ?? '',
+            syncState: document.syncState,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  String _ocrText(Object? encodedLines) {
+    if (encodedLines is! String || encodedLines.isEmpty) return '';
+    try {
+      final decoded = jsonDecode(encodedLines);
+      if (decoded is! List) return '';
+      return decoded
+          .whereType<Map>()
+          .map((line) => line['text'])
+          .whereType<String>()
+          .where((text) => text.isNotEmpty)
+          .join('\n');
+    } on FormatException {
+      return '';
+    }
   }
 
   @override
@@ -542,6 +600,7 @@ class SqfliteLocalDocumentRepository implements LocalDocumentRepository {
     tags: row['tags'] == null
         ? const []
         : List<String>.from(jsonDecode(row['tags']! as String) as List),
+    ocrText: row['ocr_text'] as String? ?? '',
     syncState: row['sync_state']! as String,
   );
 
