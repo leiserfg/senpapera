@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.leiserfg.tenter"
+    namespace = "com.leiserfg.senpapera"
     // Match the Android platform and build-tools versions provided by devenv.
     compileSdk = 36
     buildToolsVersion = "36.0.0"
@@ -18,7 +18,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.leiserfg.tenter"
+        applicationId = "com.leiserfg.senpapera"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
