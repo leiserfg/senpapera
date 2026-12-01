@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:senpapera/data/local_document_repository.dart';
@@ -53,6 +55,9 @@ class _MemoryPaperlessStorage implements PaperlessConnectionStorage {
 class _NoopScanService implements ScanService {
   @override
   Future<String?> scanAndImport() async => null;
+
+  @override
+  Future<String?> importCapturedPages(List<Uint8List> pageImages) async => null;
 }
 
 class _MemoryDocumentRepository implements LocalDocumentRepository {

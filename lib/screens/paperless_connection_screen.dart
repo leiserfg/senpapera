@@ -4,21 +4,18 @@ import '../data/local_document_repository.dart';
 import '../services/external_document_store.dart';
 import '../services/paperless/paperless_api_client.dart';
 import '../services/paperless/paperless_connection_storage.dart';
-import 'remote_documents_screen.dart';
 
 class PaperlessConnectionScreen extends StatefulWidget {
   const PaperlessConnectionScreen({
     required this.storage,
     required this.documentStore,
     required this.repository,
-    this.openRemoteAfterConnect = true,
     super.key,
   });
 
   final PaperlessConnectionStorage storage;
   final ExternalDocumentStore documentStore;
   final LocalDocumentRepository repository;
-  final bool openRemoteAfterConnect;
 
   @override
   State<PaperlessConnectionScreen> createState() =>
@@ -107,9 +104,6 @@ class _PaperlessConnectionScreenState extends State<PaperlessConnectionScreen> {
         _reenterCredentials = false;
       });
       _passwordController.clear();
-      if (widget.openRemoteAfterConnect) {
-        await _openRemoteDocuments(connection);
-      }
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
     } finally {
@@ -123,24 +117,12 @@ class _PaperlessConnectionScreenState extends State<PaperlessConnectionScreen> {
       if (!mounted) return;
       setState(() {
         _connection = null;
+        _reenterCredentials = false;
         _passwordController.clear();
       });
     } catch (error) {
       if (mounted) setState(() => _error = 'Could not sign out: $error');
     }
-  }
-
-  Future<void> _openRemoteDocuments(PaperlessConnection connection) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => RemoteDocumentsScreen(
-          connection: connection,
-          documentStore: widget.documentStore,
-          repository: widget.repository,
-          storage: widget.storage,
-        ),
-      ),
-    );
   }
 
   @override
@@ -159,17 +141,17 @@ class _PaperlessConnectionScreenState extends State<PaperlessConnectionScreen> {
                   'secure storage.',
                 ),
                 const SizedBox(height: 20),
-                TextField(
-                  controller: _serverController,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Paperless server URL',
-                    hintText: 'https://paperless.example.com',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
                 if (connection == null || _reenterCredentials) ...[
+                  TextField(
+                    controller: _serverController,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Paperless server URL',
+                      hintText: 'https://paperless.example.com',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _usernameController,
@@ -207,6 +189,16 @@ class _PaperlessConnectionScreenState extends State<PaperlessConnectionScreen> {
                           : 'Reconnect and update credentials',
                     ),
                   ),
+                  if (connection != null)
+                    TextButton(
+                      onPressed: _connecting
+                          ? null
+                          : () => setState(() {
+                              _reenterCredentials = false;
+                              _passwordController.clear();
+                            }),
+                      child: const Text('Cancel'),
+                    ),
                 ],
                 if (connection != null && !_reenterCredentials) ...[
                   const SizedBox(height: 16),
@@ -216,11 +208,6 @@ class _PaperlessConnectionScreenState extends State<PaperlessConnectionScreen> {
                       title: const Text('Connected'),
                       subtitle: Text(connection.serverUrl),
                     ),
-                  ),
-                  FilledButton.icon(
-                    onPressed: () => _openRemoteDocuments(connection),
-                    icon: const Icon(Icons.cloud_sync_outlined),
-                    label: const Text('Browse remote documents'),
                   ),
                   TextButton.icon(
                     onPressed: () {

@@ -37,6 +37,7 @@ class MainActivity : FlutterActivity() {
                 )
                 "chooseStorageFolder" -> launchFolderPicker(result)
                 "storeScannedPages" -> storeScannedPages(call, result)
+                "storeCapturedPages" -> storeCapturedPages(call, result)
                 "readStoredFile" -> readStoredFile(call, result)
                 "isInCurrentFolder" -> {
                     val uri = call.argument<String>("uri")
@@ -122,6 +123,44 @@ class MainActivity : FlutterActivity() {
                 runOnUiThread {
                     result.error("storage_folder_failed", error.message, null)
                 }
+            }
+        }
+    }
+
+    private fun storeCapturedPages(call: MethodCall, result: MethodChannel.Result) {
+        val documentId = call.argument<String>("documentId")
+        val pages = call.argument<List<Map<String, Any>>>("pages")
+        if (!isSafeName(documentId) || pages.isNullOrEmpty()) {
+            result.error("invalid_arguments", "Document id and captured pages are required.", null)
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val storage = getStorageTree()
+                val documentFolder = getDocumentFolder(storage, documentId!!)
+                val originalsFolder = findOrCreateDirectory(
+                    storage.treeUri,
+                    documentFolder,
+                    "originals",
+                )
+                val storedPages = pages.map { page ->
+                    val pageId = page["pageId"] as? String
+                    val bytes = page["bytes"] as? ByteArray
+                    if (!isSafeName(pageId) || bytes == null) {
+                        throw IllegalArgumentException("A captured page has invalid metadata.")
+                    }
+                    val destination = writeTreeDocument(
+                        storage.treeUri,
+                        originalsFolder,
+                        "$pageId.jpg",
+                        "image/jpeg",
+                    ) { output -> ByteArrayInputStream(bytes).use { it.copyTo(output) } }
+                    mapOf("pageId" to pageId!!, "uri" to destination.toString())
+                }
+                runOnUiThread { result.success(storedPages) }
+            } catch (error: Exception) {
+                Log.e("SenpaperaStorage", "Could not store camera pages in Documents", error)
+                runOnUiThread { result.error("camera_storage_failed", error.message, null) }
             }
         }
     }

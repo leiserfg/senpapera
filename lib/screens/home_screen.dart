@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../data/local_document_repository.dart';
@@ -7,6 +9,7 @@ import '../services/external_document_store.dart';
 import '../services/paperless/paperless_connection_storage.dart';
 import '../services/scan_service.dart';
 import '../widgets/stored_document_image.dart';
+import 'camera_capture_screen.dart';
 import 'local_document_screen.dart';
 import 'paperless_connection_screen.dart';
 import 'remote_documents_screen.dart';
@@ -74,16 +77,24 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _scan() async {
+    if (_scanning) return;
     setState(() => _scanning = true);
     try {
-      final id = await widget.scanService.scanAndImport();
-      if (id == null || !mounted) return;
+      String? id;
+      try {
+        id = await widget.scanService.scanAndImport();
+      } catch (error) {
+        if (!mounted) return;
+        id = await _offerCameraFallback(error);
+      }
+      final documentId = id;
+      if (documentId == null || !mounted) return;
       await _loadDocuments();
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => LocalDocumentScreen(
-            documentId: id,
+            documentId: documentId,
             repository: widget.repository,
             documentStore: widget.documentStore,
             processingService: widget.processingService,
@@ -96,6 +107,35 @@ class _HomeScreenState extends State<HomeScreen>
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
+  }
+
+  Future<String?> _offerCameraFallback(Object scannerError) async {
+    final useCamera = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Document scanner unavailable'),
+        content: Text(
+          '$scannerError\n\nYou can use the regular camera capture instead.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(context, true),
+            icon: const Icon(Icons.camera_alt_outlined),
+            label: const Text('Use camera'),
+          ),
+        ],
+      ),
+    );
+    if (useCamera != true || !mounted) return null;
+    final pageImages = await Navigator.of(context).push<List<Uint8List>>(
+      MaterialPageRoute(builder: (_) => const CameraCaptureScreen()),
+    );
+    if (pageImages == null || pageImages.isEmpty || !mounted) return null;
+    return widget.scanService.importCapturedPages(pageImages);
   }
 
   Future<void> _sharePdf(LocalDocument document) async {
@@ -311,14 +351,13 @@ class _PaperlessDocumentsTabState extends State<_PaperlessDocumentsTab> {
     }
   }
 
-  Future<void> _connect() async {
+  Future<void> _openSettings() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => PaperlessConnectionScreen(
           storage: widget.storage,
           documentStore: widget.documentStore,
           repository: widget.repository,
-          openRemoteAfterConnect: false,
         ),
       ),
     );
@@ -359,15 +398,15 @@ class _PaperlessDocumentsTabState extends State<_PaperlessDocumentsTab> {
         const SizedBox(height: 8),
         const Center(
           child: Text(
-            'Local documents stay available offline. Connect to view remote documents and push pending local changes.',
+            'Local documents stay available offline. Open Paperless settings to connect and view remote documents.',
             textAlign: TextAlign.center,
           ),
         ),
         const SizedBox(height: 20),
         FilledButton.icon(
-          onPressed: _connect,
-          icon: const Icon(Icons.link),
-          label: const Text('Connect Paperless'),
+          onPressed: _openSettings,
+          icon: const Icon(Icons.settings_outlined),
+          label: const Text('Open Paperless settings'),
         ),
         if (_error != null) ...[
           const SizedBox(height: 12),
@@ -436,12 +475,6 @@ class _DocumentCard extends StatelessWidget {
               Text(
                 document.tags.join(', '),
                 maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            if (document.ocrText.trim().isNotEmpty)
-              Text(
-                'OCR: ${document.ocrText.replaceAll(RegExp(r'\s+'), ' ').trim()}',
-                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
           ],

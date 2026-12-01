@@ -1,4 +1,6 @@
-import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
+import 'dart:typed_data';
+
+import 'package:doc_scan_flutter/doc_scan.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/local_document_repository.dart';
@@ -6,34 +8,64 @@ import 'external_document_store.dart';
 
 abstract interface class ScanService {
   Future<String?> scanAndImport();
+  Future<String?> importCapturedPages(List<Uint8List> pageImages);
 }
 
-class FlutterDocumentScanService implements ScanService {
-  FlutterDocumentScanService({
+class ExternalDocumentScanService implements ScanService {
+  ExternalDocumentScanService({
     required this.repository,
     required this.documentStore,
-    FlutterDocScanner? scanner,
-  }) : _scanner = scanner ?? FlutterDocScanner();
+  });
 
   final LocalDocumentRepository repository;
   final ExternalDocumentStore documentStore;
-  final FlutterDocScanner _scanner;
+  Future<String?>? _scanInFlight;
 
   @override
   Future<String?> scanAndImport() async {
-    final scan = await _scanner.getScannedDocumentAsImages(page: 50);
-    if (scan == null) return null;
-    if (scan.images.isEmpty) {
-      throw const FormatException('The scanner returned no page images.');
+    final activeScan = _scanInFlight;
+    if (activeScan != null) return activeScan;
+    final operation = _scanWithDocumentScanner();
+    _scanInFlight = operation;
+    try {
+      return await operation;
+    } finally {
+      if (identical(_scanInFlight, operation)) _scanInFlight = null;
     }
+  }
+
+  Future<String?> _scanWithDocumentScanner() async {
+    final pageUris = await DocumentScanner.scan();
+    if (pageUris == null || pageUris.isEmpty) return null;
 
     final documentId = const Uuid().v4();
-    final pageIds = List.generate(scan.images.length, (_) => const Uuid().v4());
+    final pageIds = List.generate(pageUris.length, (_) => const Uuid().v4());
     final storedUris = await documentStore.storeScannedPages(
       documentId: documentId,
       pageIds: pageIds,
-      scannerUris: scan.images,
+      scannerUris: pageUris,
     );
+    return _recordDocument(documentId, pageIds, storedUris);
+  }
+
+  @override
+  Future<String?> importCapturedPages(List<Uint8List> pageImages) async {
+    if (pageImages.isEmpty) return null;
+    final documentId = const Uuid().v4();
+    final pageIds = List.generate(pageImages.length, (_) => const Uuid().v4());
+    final storedUris = await documentStore.storeCapturedPages(
+      documentId: documentId,
+      pageIds: pageIds,
+      pageBytes: pageImages,
+    );
+    return _recordDocument(documentId, pageIds, storedUris);
+  }
+
+  Future<String> _recordDocument(
+    String documentId,
+    List<String> pageIds,
+    List<String> storedUris,
+  ) async {
     try {
       await repository.createDocument(
         id: documentId,

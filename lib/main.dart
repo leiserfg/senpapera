@@ -27,7 +27,7 @@ void main() {
       repository: repository,
       documentStore: documentStore,
       processingService: processingService,
-      scanService: FlutterDocumentScanService(
+      scanService: ExternalDocumentScanService(
         repository: repository,
         documentStore: documentStore,
       ),

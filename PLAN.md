@@ -10,7 +10,7 @@ Build an Android-first, offline-first Paperless-ngx companion. The app must rema
 
 - [x] Replaced the starter counter/screen with a local-only, offline-ready document list.
 - [x] Added SQLite persistence for local document/page metadata and edit state.
-- [x] Integrated `flutter_doc_scanner` 0.0.21 for image-page capture.
+- [x] Tried `flutter_doc_scanner`, then replaced its release-problematic path with the `Ideeri/doc_scan` Google scanner plugin (vendored and patched); CameraX remains a permission-aware fallback.
 - [x] Added direct Android SAF storage: scanner page content URIs are copied straight into `Documents/Senpapera/<document-id>/originals/`; SQLite stores their content URIs.
 - [x] Earlier builds added title, page-order, and rotation editing; those page-editing controls were later removed at the user's request.
 - [x] Confirmed `flutter analyze`, `flutter test`, and Android debug APK build pass.
@@ -34,6 +34,7 @@ Build an Android-first, offline-first Paperless-ngx companion. The app must rema
 - [x] Previously added crop-editor coverage; the crop editor, tests, and dependency were removed when the feature was deferred.
 - [x] Automatically run local OCR and create a PDF after a scan; rebuild the PDF after title/tag changes, with retry UI on failure.
 - [x] Added list-view PDF share actions and a confirmed delete flow that removes the SAF document folder and cascades SQLite metadata.
+- [x] Kept the Google document-scanner UI as the primary capture flow using `doc_scan_flutter`; added a CameraX multi-page fallback with runtime permission handling.
 
 ### Not done yet
 
@@ -49,14 +50,14 @@ Build an Android-first, offline-first Paperless-ngx companion. The app must rema
 
 - The exact package name `flutter_onnx_runner` returns 404 from pub.dev. The app uses `flutter_onnxruntime` 1.10.0, which loads the bundled Indra ONNX sessions on CPU. This first implementation uses greedy CTC decoding and script routing; it does not bundle Indra's n-gram language models, math/table models, or layout/reading-order model. Reading order is a simple top-to-bottom/left-to-right sort.
 - Indra OCR's modified OpenRAIL-M license is bundled at `assets/ocr/LICENSE`; review its use restrictions/attribution obligations before publishing the app. The DejaVu Sans font used for PDF text embedding is bundled with its license.
-- `flutter_doc_scanner` builds with the current Android toolchain. Scanner capture and legacy-file migration passed on device; a fresh direct-to-Documents scan still needs testing.
+- Primary scanning uses the vendored `doc_scan_flutter` plugin based on Google ML Kit Document Scanner; its Android request codes are constrained to 16 bits and scanned pages return content URIs for SAF import. CameraX fallback requests CAMERA permission at runtime and handles denials.
 
 ## Agreed requirements
 
 - Focus on Android and the latest Paperless-ngx release.
 - Show local documents offline; when connected, also show the remote document list.
 - Fetch remote metadata page-by-page and thumbnails lazily as rows are built. Do not fetch a remote PDF until the user opens it.
-- Scan documents and retain original page images. Local metadata editing is limited to title and tags; crop, rotation, and reordering controls are deferred.
+- Capture one or more pages with the Android camera, retain original page images, and run OCR locally. Local metadata editing is limited to title and tags; crop, rotation, and reordering controls are deferred.
 - Run OCR locally with the bundled Indra ONNX model using `flutter_onnxruntime`; no network is used for inference.
 - Generate PDFs from scanned pages and OCR results using the Dart `pdf` package, with an invisible searchable text layer when the bundled font supports those characters.
 - Use user-accessible `Documents/Senpapera` as the primary location for original scans and page edits (not a separate backup folder). Require folder selection/persistent access during first-run setup; if revoked, require setup again before continuing. Keep only the database and transient processing state private to the app.
@@ -75,8 +76,8 @@ Build an Android-first, offline-first Paperless-ngx companion. The app must rema
 
 ### Scanning, OCR, and PDF creation
 
-- Integrate `flutter_doc_scanner` for Android capture and page-boundary detection.
-- Copy scanner outputs into the app's managed document directory immediately; do not rely on temporary scanner paths.
+- Prefer the Google scanner's page-detection UI; if its native activity fails, offer CameraX multi-page capture with runtime camera permission.
+- Copy captured image bytes into the SAF-managed originals directory before recording SQLite metadata; do not retain temporary camera paths.
 - Run Indra OCR on-device, page by page, and retain OCR text and page association locally. OCR must not call a cloud service.
 - Generate PDFs with page images and a searchable text layer when supported by the selected PDF library. Preserve page order and image edits.
 - Confirm the model's ONNX availability, input/output format, license, and Android runtime compatibility before committing to the packaged asset layout. Include all required model/tokenizer files and license notices in the app. Do not silently substitute a cloud OCR service.
@@ -126,7 +127,7 @@ Use a local database for document metadata including tags, legacy page edit stat
 
 - [ ] Verify latest-release upload/task polling, metadata update, and update-version endpoints against a live Paperless server. Current client auth/list/thumb/download paths follow the published API docs.
 - [ ] Prototype Bitwarden-compatible browser sign-in on Android and choose the secure handoff described above.
-- [x] Confirm the scanner plugin builds with the project's Android toolchain and exposes page-image results.
+- [x] Validate the previous scanner plugin; replaced it with CameraX after release-mode lifecycle failures.
 - [x] Scanner capture and private-stage import passed on device; the legacy original was migrated to external storage and verified through ADB.
 - [x] Resolve the ONNX package-name mismatch by selecting `flutter_onnxruntime`; bundle the Indra model files and license.
 - [x] Validate the `pdf` package can generate image pages with an extractable text layer (PDF unit test and pypdf extraction probe).
@@ -139,7 +140,7 @@ Use a local database for document metadata including tags, legacy page edit stat
 - [x] Replace the starter screen with a local document list and local document editor.
 - [x] Add SQLite persistence for local metadata and local-only status.
 - [x] Add mandatory SAF folder selection and direct external document storage with manifests.
-- [x] Add scanner flow that stores original images directly in the external folder before recording their content URIs.
+- [x] Add camera capture flow that stores original image bytes directly in the external folder before recording their content URIs.
 - [x] Add SQLite persistence for document title and tags, plus legacy metadata migrations.
 - [ ] Device-test direct storage after a new scan and tag persistence.
 - [x] Add SAF scan-import/manifest and SQLite repository CRUD/order/migration tests.

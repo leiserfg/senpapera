@@ -234,6 +234,12 @@ class _LocalDocumentScreenState extends State<LocalDocumentScreen> {
   @override
   Widget build(BuildContext context) {
     final detail = _detail;
+    final ocrText =
+        detail?.pages
+            .expand((page) => page.ocrLines.map((line) => line.text))
+            .where((text) => text.trim().isNotEmpty)
+            .join('\n') ??
+        '';
     return Scaffold(
       appBar: AppBar(title: const Text('Local document')),
       body: _loading
@@ -336,9 +342,33 @@ class _LocalDocumentScreenState extends State<LocalDocumentScreen> {
                   Expanded(
                     child: ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                      itemCount: detail.pages.length,
+                      itemCount:
+                          detail.pages.length + (ocrText.isEmpty ? 0 : 1),
                       itemBuilder: (context, index) {
-                        final page = detail.pages[index];
+                        if (ocrText.isNotEmpty && index == 0) {
+                          final preview = ocrText.replaceAll(
+                            RegExp(r'\s+'),
+                            ' ',
+                          );
+                          return Card(
+                            child: ExpansionTile(
+                              title: const Text('Recognized text'),
+                              subtitle: Text(
+                                preview,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: SelectableText(ocrText),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+                        final pageIndex = index - (ocrText.isEmpty ? 0 : 1);
+                        final page = detail.pages[pageIndex];
                         return Card(
                           clipBehavior: Clip.antiAlias,
                           child: Row(

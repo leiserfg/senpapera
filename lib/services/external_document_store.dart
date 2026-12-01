@@ -24,6 +24,31 @@ class ExternalDocumentStore {
   Future<String?> chooseFolder() =>
       _channel.invokeMethod<String>('chooseStorageFolder');
 
+  Future<List<String>> storeCapturedPages({
+    required String documentId,
+    required List<String> pageIds,
+    required List<Uint8List> pageBytes,
+  }) async {
+    if (pageIds.length != pageBytes.length || pageIds.isEmpty) {
+      throw ArgumentError('Every captured page must have a stable page id.');
+    }
+    final pages = [
+      for (var index = 0; index < pageIds.length; index++)
+        {'pageId': pageIds[index], 'bytes': pageBytes[index]},
+    ];
+    final stored = await _channel.invokeListMethod<Object?>(
+      'storeCapturedPages',
+      {'documentId': documentId, 'pages': pages},
+    );
+    if (stored == null || stored.length != pageIds.length) {
+      throw StateError('The captured pages were not all stored.');
+    }
+    return [
+      for (final item in stored)
+        (item as Map<Object?, Object?>)['uri']! as String,
+    ];
+  }
+
   Future<List<String>> storeScannedPages({
     required String documentId,
     required List<String> pageIds,

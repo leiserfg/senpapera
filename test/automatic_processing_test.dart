@@ -57,6 +57,8 @@ void main() {
     expect(processing.ocrAndPdfCalls, 1);
     expect(processing.pdfOnlyCalls, 0);
     expect(find.text('Open PDF'), findsOneWidget);
+    expect(find.text('Recognized text'), findsOneWidget);
+    expect(find.textContaining('New scan text'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).at(1), 'invoice, tax');
     await tester.tap(find.text('Save details'));

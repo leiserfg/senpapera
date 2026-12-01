@@ -82,7 +82,7 @@ void main() {
       expect(repository.deleted, isFalse);
       expect(storageDeletions, 0);
       expect(find.text('Annual report'), findsOneWidget);
-      expect(find.textContaining('Report body text appears'), findsOneWidget);
+      expect(find.textContaining('Report body text appears'), findsNothing);
 
       await tester.tap(find.byTooltip('Delete document'));
       await tester.pumpAndSettle();
@@ -110,6 +110,9 @@ class _MemoryPaperlessStorage implements PaperlessConnectionStorage {
 class _NoopScanService implements ScanService {
   @override
   Future<String?> scanAndImport() async => null;
+
+  @override
+  Future<String?> importCapturedPages(List<Uint8List> pageImages) async => null;
 }
 
 class _NoopProcessingService extends DocumentProcessingService {

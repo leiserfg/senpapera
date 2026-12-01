@@ -7,9 +7,11 @@ environment:
   sdk: ^3.13.3
 
 dependencies:
+  camera: ^0.12.2
+  doc_scan_flutter:
+    path: packages/doc_scan_flutter
   flutter:
     sdk: flutter
-  flutter_doc_scanner: ^0.0.21
   flutter_onnxruntime: ^1.10.0
   flutter_secure_storage: ^11.2.0
   http: ^1.6.0
@@ -17,6 +19,7 @@ dependencies:
   path: ^1.9.1
   path_provider: ^2.1.6
   pdf: ^3.13.1
+  permission_handler: ^12.0.1
   shared_preferences: ^2.5.3
   sqflite: ^2.4.6
   uuid: ^4.6.0

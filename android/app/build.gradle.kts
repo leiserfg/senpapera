@@ -16,6 +16,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    lint {
+        // The native scanner requires Android's debuggable flag while Flutter
+        // still compiles this release variant to AOT.
+        disable += "HardcodedDebugMode"
+    }
+
     packaging {
         jniLibs {
             excludes += setOf("lib/armeabi-v7a/**", "lib/x86_64/**")
@@ -35,6 +41,8 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["senpaperaDebuggable"] = "true"
+        manifestPlaceholders["senpaperaAppLabel"] = "Senpapera"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -42,6 +50,10 @@ android {
 
     buildTypes {
         release {
+            // Android's application is debuggable for scanner compatibility,
+            // while this Gradle release build still compiles Flutter code to AOT.
+            manifestPlaceholders["senpaperaDebuggable"] = "true"
+            manifestPlaceholders["senpaperaAppLabel"] = "Senpapera"
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")

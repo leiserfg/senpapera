@@ -1,7 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../data/local_document_repository.dart';
 import '../models/remote_document.dart';
@@ -76,7 +76,7 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
   void _onSearchChanged() {
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
-      const Duration(milliseconds: 350),
+      const Duration(milliseconds: 500),
       () => _loadFirstPage(),
     );
   }
@@ -324,31 +324,8 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
     );
   }
 
-  Future<void> _openRemotePdf(RemoteDocument document) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Open remote PDF?'),
-        content: Text(
-          'This downloads “${document.title}” from Paperless now and saves a '
-          'local copy under Documents/Senpapera/remote-${document.id}.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Download and open'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-
-    await _shareOrOpenRemotePdf(document, share: false);
-  }
+  Future<void> _openRemotePdf(RemoteDocument document) =>
+      _shareOrOpenRemotePdf(document, share: false);
 
   Future<void> _shareRemotePdf(RemoteDocument document) =>
       _shareOrOpenRemotePdf(document, share: true);
@@ -468,45 +445,6 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         ),
-      ValueListenableBuilder<List<String>>(
-        valueListenable: PaperlessLog.listenable,
-        builder: (context, entries, _) {
-          if (entries.isEmpty) return const SizedBox.shrink();
-          return ExpansionTile(
-            title: Text('Paperless diagnostics (${entries.length})'),
-            children: [
-              SizedBox(
-                height: 150,
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: [
-                    for (final entry in entries.reversed.take(30))
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: SelectableText(
-                          entry,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () async {
-                  await Clipboard.setData(
-                    ClipboardData(text: PaperlessLog.snapshot.join('\n')),
-                  );
-                  if (context.mounted) {
-                    _showMessage('Diagnostics copied without credentials.');
-                  }
-                },
-                icon: const Icon(Icons.copy),
-                label: const Text('Copy diagnostics'),
-              ),
-            ],
-          );
-        },
-      ),
       Expanded(
         child: _loadingFirstPage && _documents.isEmpty
             ? Center(
