@@ -108,6 +108,47 @@ void main() {
     },
   );
 
+  test('fetches one searchable document page for lazy list loading', () async {
+    final requested = <Uri>[];
+    final api = PaperlessApiClient(
+      serverUrl: 'https://paperless.example',
+      token: 'api-token',
+      httpClient: MockClient((request) async {
+        requested.add(request.url);
+        return http.Response(
+          jsonEncode({
+            'next': request.url.queryParameters['page'] != '2'
+                ? 'https://paperless.example/api/documents/?page=2&text=invoice'
+                : null,
+            'results': [
+              {
+                'id': requested.length,
+                'title': 'Invoice ${requested.length}',
+                'tags': [],
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+
+    final first = await api.fetchDocumentsPage(
+      searchTerm: 'invoice',
+      pageSize: 20,
+    );
+    expect(first.documents.single.title, 'Invoice 1');
+    expect(first.nextPage, isNotNull);
+    expect(requested.single.queryParameters['text'], 'invoice');
+    expect(requested.single.queryParameters['page_size'], '20');
+
+    final second = await api.fetchDocumentsPage(nextPage: first.nextPage);
+    expect(second.documents.single.title, 'Invoice 2');
+    expect(second.nextPage, isNull);
+    expect(requested, hasLength(2));
+    api.close();
+  });
+
   test(
     'rebases proxy-generated pagination hosts to the configured HTTPS server',
     () async {
@@ -337,6 +378,35 @@ void main() {
     api.close();
   });
 
+  test('loads remote detail content without downloading its PDF', () async {
+    var requestedDownload = false;
+    final api = PaperlessApiClient(
+      serverUrl: 'https://paperless.example',
+      token: 'api-token',
+      httpClient: MockClient((request) async {
+        expect(request.url.path, '/api/documents/44/');
+        if (request.url.path.endsWith('/download/')) requestedDownload = true;
+        return http.Response(
+          jsonEncode({
+            'id': 44,
+            'title': 'Remote invoice',
+            'content': 'Invoice number 1234',
+            'tags': [3],
+            'created_date': '2025-03-04',
+          }),
+          200,
+        );
+      }),
+    );
+
+    final detail = await api.fetchDocumentDetails(44);
+
+    expect(detail.content, 'Invoice number 1234');
+    expect(detail.tags, [3]);
+    expect(requestedDownload, isFalse);
+    api.close();
+  });
+
   test('parses remote document records defensively', () {
     final document = RemoteDocument.fromJson({
       'id': 42,
@@ -344,11 +414,13 @@ void main() {
       'tags': [2, 'invalid', 6],
       'correspondent': null,
       'created': 'invalid-date',
+      'content': 'Scanned text',
     });
 
     expect(document.id, 42);
     expect(document.title, 'Tax record');
     expect(document.tags, [2, 6]);
     expect(document.created, isNull);
+    expect(document.content, 'Scanned text');
   });
 }

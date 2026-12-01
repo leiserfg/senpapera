@@ -8,6 +8,7 @@ class RemoteDocument {
     this.documentType,
     this.tags = const [],
     this.originalFileName,
+    this.content = '',
   });
 
   final int id;
@@ -18,6 +19,7 @@ class RemoteDocument {
   final int? documentType;
   final List<int> tags;
   final String? originalFileName;
+  final String content;
 
   factory RemoteDocument.fromJson(Map<String, dynamic> json) {
     DateTime? parseDate(Object? value) {
@@ -37,6 +39,7 @@ class RemoteDocument {
           .map((tag) => tag.toInt())
           .toList(growable: false),
       originalFileName: json['original_file_name'] as String?,
+      content: json['content'] as String? ?? '',
     );
   }
 }

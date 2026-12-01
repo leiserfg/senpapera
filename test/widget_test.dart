@@ -32,7 +32,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Senpapera'), findsOneWidget);
-    expect(find.text('Offline ready'), findsOneWidget);
+    expect(find.text('Local'), findsOneWidget);
+    expect(find.text('Paperless'), findsOneWidget);
     expect(find.text('No local documents yet'), findsOneWidget);
     expect(find.text('Scan document'), findsOneWidget);
   });

@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/local_document_repository.dart';
 import '../models/remote_document.dart';
+import 'remote_document_details_screen.dart';
 import '../services/external_document_store.dart';
 import '../services/paperless/paperless_api_client.dart';
 import '../services/paperless/paperless_connection_storage.dart';
@@ -30,12 +33,19 @@ class RemoteDocumentsScreen extends StatefulWidget {
 }
 
 class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  final Map<int, Future<Uint8List?>> _thumbnailRequests = {};
+  final Set<int> _busyPdfActions = {};
   List<RemoteDocument> _documents = const [];
-  final Map<int, Uint8List> _thumbnails = {};
+  Uri? _nextPage;
+  Timer? _searchDebounce;
+  int _requestGeneration = 0;
   int _pushableCount = 0;
   int _processingCount = 0;
-  bool _syncing = false;
-  bool _downloadAllPreviews = false;
+  bool _loadingFirstPage = false;
+  bool _loadingMore = false;
+  bool _pushing = false;
   String? _error;
   String? _progress;
   double? _progressValue;
@@ -43,7 +53,39 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
   @override
   void initState() {
     super.initState();
+    _searchController.addListener(_onSearchChanged);
+    _scrollController.addListener(_onScroll);
     _refreshPendingCounts();
+    // Entering the Paperless tab is the user's explicit request to view remote
+    // data. No request is made while the Local tab is active.
+    _loadFirstPage();
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchController
+      ..removeListener(_onSearchChanged)
+      ..dispose();
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged() {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: 350),
+      () => _loadFirstPage(),
+    );
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients || _nextPage == null || _loadingMore) {
+      return;
+    }
+    if (_scrollController.position.extentAfter < 500) _loadNextPage();
   }
 
   Future<void> _refreshPendingCounts() async {
@@ -65,102 +107,119 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
     }
   }
 
-  Future<void> _pushLocalChanges() async {
-    if (_syncing || _pushableCount == 0) return;
-    await _runWithClient((client) async {
-      await PaperlessSyncService(
-        repository: widget.repository,
-        documentStore: widget.documentStore,
-      ).pushLocalChanges(
-        client,
-        onProgress: (message, progress) {
-          if (mounted) {
-            setState(() {
-              _progress = message;
-              _progressValue = progress <= 0 ? null : progress;
-            });
-          }
-        },
-      );
-    }, initialMessage: 'Pushing local documents…');
-    await _refreshPendingCounts();
+  Future<void> _loadFirstPage({bool reconcileUploads = false}) async {
+    if (_pushing) return;
+    final generation = ++_requestGeneration;
+    setState(() {
+      _documents = const [];
+      _nextPage = null;
+      _thumbnailRequests.clear();
+      _error = null;
+      _progress = 'Loading remote documents…';
+      _progressValue = null;
+      _loadingFirstPage = true;
+      _loadingMore = false;
+    });
+    await _fetchPage(
+      generation: generation,
+      append: false,
+      reconcileUploads: reconcileUploads,
+    );
   }
 
-  Future<void> _refreshRemoteList() async {
-    if (_syncing) return;
-    await _runWithClient((client) async {
-      if (mounted) {
+  Future<void> _loadNextPage() async {
+    final next = _nextPage;
+    if (next == null || _loadingFirstPage || _loadingMore || _pushing) return;
+    final generation = _requestGeneration;
+    setState(() {
+      _loadingMore = true;
+      _progress = 'Loading more remote documents…';
+      _progressValue = null;
+      _error = null;
+    });
+    await _fetchPage(generation: generation, append: true, nextPage: next);
+  }
+
+  Future<void> _fetchPage({
+    required int generation,
+    required bool append,
+    Uri? nextPage,
+    bool reconcileUploads = false,
+  }) async {
+    final client = PaperlessApiClient(
+      serverUrl: widget.connection.serverUrl,
+      token: widget.connection.token,
+    );
+    try {
+      final page = await client.fetchDocumentsPage(
+        nextPage: nextPage,
+        searchTerm: append ? null : _searchController.text,
+      );
+      if (!mounted || generation != _requestGeneration) return;
+      final combined = append
+          ? [..._documents, ...page.documents]
+          : page.documents;
+      setState(() {
+        _documents = combined;
+        _nextPage = page.nextPage;
+        _progress = reconcileUploads ? 'Checking pending uploads…' : null;
+        _progressValue = null;
+      });
+
+      if (reconcileUploads) {
+        final changed =
+            await PaperlessSyncService(
+              repository: widget.repository,
+              documentStore: widget.documentStore,
+            ).reconcileUploads(
+              client,
+              combined,
+              onProgress: (message) {
+                if (mounted && generation == _requestGeneration) {
+                  setState(() {
+                    _progress = message;
+                    _progressValue = null;
+                  });
+                }
+              },
+            );
+        if (changed) {
+          final refreshed = await client.fetchDocumentsPage(
+            searchTerm: _searchController.text,
+          );
+          if (!mounted || generation != _requestGeneration) return;
+          setState(() {
+            _documents = refreshed.documents;
+            _nextPage = refreshed.nextPage;
+          });
+          await _refreshPendingCounts();
+        }
+      }
+      if (mounted && generation == _requestGeneration) {
+        setState(() => _progress = null);
+      }
+    } catch (error) {
+      if (mounted && generation == _requestGeneration) {
+        setState(() => _error = '$error');
+      }
+    } finally {
+      client.close();
+      if (mounted && generation == _requestGeneration) {
         setState(() {
-          _progress = 'Fetching remote document metadata…';
+          _loadingFirstPage = false;
+          _loadingMore = false;
           _progressValue = null;
         });
       }
-      var documents = await client.fetchAllDocuments();
-      if (!mounted) return;
-      setState(() {
-        _documents = documents;
-        _progress = 'Checking upload status…';
-      });
-
-      final reconciled =
-          await PaperlessSyncService(
-            repository: widget.repository,
-            documentStore: widget.documentStore,
-          ).reconcileUploads(
-            client,
-            documents,
-            onProgress: (message) {
-              if (mounted) setState(() => _progress = message);
-            },
-          );
-      if (reconciled) {
-        if (mounted) {
-          setState(() => _progress = 'Refreshing remote metadata…');
-        }
-        documents = await client.fetchAllDocuments();
-        if (mounted) setState(() => _documents = documents);
-      }
-
-      if (mounted) {
-        setState(() {
-          _progress = 'Fetching previews…';
-          _progressValue = documents.isEmpty ? 1 : 0;
-          _thumbnails.clear();
-        });
-      }
-      final previewCount = _downloadAllPreviews
-          ? documents.length
-          : (documents.length < 30 ? documents.length : 30);
-      for (var index = 0; index < previewCount; index++) {
-        final document = documents[index];
-        try {
-          final thumbnail = await client.fetchThumbnail(document.id);
-          if (mounted) setState(() => _thumbnails[document.id] = thumbnail);
-        } on PaperlessApiException {
-          // Some file types have no thumbnail; leave the list placeholder.
-        }
-        if (mounted) {
-          setState(() {
-            _progressValue =
-                (index + 1) / (previewCount == 0 ? 1 : previewCount);
-            _progress = 'Fetched ${index + 1} of $previewCount previews';
-          });
-        }
-      }
-      if (mounted) setState(() => _progress = null);
-    }, initialMessage: 'Refreshing remote documents…');
-    await _refreshPendingCounts();
+    }
   }
 
-  Future<void> _runWithClient(
-    Future<void> Function(PaperlessApiClient client) action, {
-    required String initialMessage,
-  }) async {
-    if (_syncing) return;
+  Future<void> _pushLocalChanges() async {
+    if (_pushing || _pushableCount == 0) return;
     setState(() {
-      _syncing = true;
+      _pushing = true;
       _error = null;
-      _progress = initialMessage;
+      _progress = 'Pushing local documents…';
       _progressValue = null;
     });
     var client = PaperlessApiClient(
@@ -169,7 +228,20 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
     );
     try {
       try {
-        await action(client);
+        await PaperlessSyncService(
+          repository: widget.repository,
+          documentStore: widget.documentStore,
+        ).pushLocalChanges(
+          client,
+          onProgress: (message, progress) {
+            if (mounted) {
+              setState(() {
+                _progress = message;
+                _progressValue = progress <= 0 ? null : progress;
+              });
+            }
+          },
+        );
       } on PaperlessApiException catch (error) {
         final username = widget.connection.username;
         final password = widget.connection.password;
@@ -199,22 +271,57 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
           serverUrl: refreshedConnection.serverUrl,
           token: refreshedConnection.token,
         );
-        await action(client);
+        await PaperlessSyncService(
+          repository: widget.repository,
+          documentStore: widget.documentStore,
+        ).pushLocalChanges(client);
       }
     } catch (error) {
       PaperlessLog.error(
-        'Remote screen action failed with ${error.runtimeType}',
+        'Local push UI action failed with ${error.runtimeType}',
       );
       if (mounted) setState(() => _error = '$error');
     } finally {
       client.close();
       if (mounted) {
         setState(() {
-          _syncing = false;
+          _pushing = false;
+          _progress = null;
           _progressValue = null;
         });
       }
+      await _refreshPendingCounts();
     }
+  }
+
+  Future<Uint8List?> _fetchThumbnail(RemoteDocument document) async {
+    final client = PaperlessApiClient(
+      serverUrl: widget.connection.serverUrl,
+      token: widget.connection.token,
+    );
+    try {
+      return await client.fetchThumbnail(document.id);
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _refreshRemoteList() async {
+    if (_loadingFirstPage || _loadingMore || _pushing) return;
+    await _loadFirstPage(reconcileUploads: true);
+  }
+
+  Future<void> _openRemoteDetails(RemoteDocument document) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => RemoteDocumentDetailsScreen(
+          connection: widget.connection,
+          document: document,
+        ),
+      ),
+    );
   }
 
   Future<void> _openRemotePdf(RemoteDocument document) async {
@@ -240,6 +347,18 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
     );
     if (confirmed != true || !mounted) return;
 
+    await _shareOrOpenRemotePdf(document, share: false);
+  }
+
+  Future<void> _shareRemotePdf(RemoteDocument document) =>
+      _shareOrOpenRemotePdf(document, share: true);
+
+  Future<void> _shareOrOpenRemotePdf(
+    RemoteDocument document, {
+    required bool share,
+  }) async {
+    if (!_busyPdfActions.add(document.id)) return;
+    if (mounted) setState(() {});
     final client = PaperlessApiClient(
       serverUrl: widget.connection.serverUrl,
       token: widget.connection.token,
@@ -250,11 +369,23 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
         remoteDocumentId: document.id,
         bytes: bytes,
       );
-      await widget.documentStore.openPdf(uri);
+      if (share) {
+        await widget.documentStore.sharePdf(uri);
+      } else {
+        await widget.documentStore.openPdf(uri);
+      }
     } catch (error) {
-      if (mounted) _showMessage('Could not open remote PDF: $error');
+      if (mounted) {
+        _showMessage(
+          share
+              ? 'Could not share remote PDF: $error'
+              : 'Could not open remote PDF: $error',
+        );
+      }
     } finally {
       client.close();
+      _busyPdfActions.remove(document.id);
+      if (mounted) setState(() {});
     }
   }
 
@@ -265,6 +396,29 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
 
   Widget _buildBody() => Column(
     children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        child: TextField(
+          controller: _searchController,
+          textInputAction: TextInputAction.search,
+          onSubmitted: (_) {
+            _searchDebounce?.cancel();
+            _loadFirstPage();
+          },
+          decoration: InputDecoration(
+            labelText: 'Search Paperless documents',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _searchController.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Clear search',
+                    onPressed: () => _searchController.clear(),
+                    icon: const Icon(Icons.clear),
+                  ),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+      ),
       if (_pushableCount > 0 || _processingCount > 0)
         Card(
           margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -286,7 +440,7 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
                 if (_pushableCount > 0) ...[
                   const SizedBox(height: 8),
                   FilledButton.icon(
-                    onPressed: _syncing ? null : _pushLocalChanges,
+                    onPressed: _pushing ? null : _pushLocalChanges,
                     icon: const Icon(Icons.cloud_upload_outlined),
                     label: Text('Push $_pushableCount local changes'),
                   ),
@@ -295,33 +449,6 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
             ),
           ),
         ),
-      CheckboxListTile(
-        value: _downloadAllPreviews,
-        onChanged: _syncing
-            ? null
-            : (value) => setState(() => _downloadAllPreviews = value ?? false),
-        title: const Text('Download all previews during refresh'),
-        subtitle: const Text(
-          'By default, refresh fetches previews for up to 30 items.',
-        ),
-        controlAffinity: ListTileControlAffinity.leading,
-      ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
-            onPressed: _syncing ? null : _refreshRemoteList,
-            icon: _syncing
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh),
-            label: Text(_syncing ? 'Working…' : 'Refresh remote list'),
-          ),
-        ),
-      ),
       if (_progress != null)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -381,14 +508,14 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
         },
       ),
       Expanded(
-        child: _documents.isEmpty && _syncing
+        child: _loadingFirstPage && _documents.isEmpty
             ? Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const CircularProgressIndicator(),
                     const SizedBox(height: 12),
-                    Text(_progress ?? 'Refreshing remote documents…'),
+                    Text(_progress ?? 'Loading remote documents…'),
                   ],
                 ),
               )
@@ -403,51 +530,34 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
                           SizedBox(height: 12),
                           Center(
                             child: Text(
-                              'Pull down or tap “Refresh remote list” to load Paperless documents.',
+                              'Pull down to refresh the Paperless document list.',
                             ),
                           ),
                         ],
                       )
                     : ListView.builder(
+                        controller: _scrollController,
                         physics: const AlwaysScrollableScrollPhysics(),
-                        itemCount: _documents.length,
+                        itemCount:
+                            _documents.length + (_nextPage == null ? 0 : 1),
                         itemBuilder: (context, index) {
+                          if (index >= _documents.length) {
+                            return const Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Center(child: CircularProgressIndicator()),
+                            );
+                          }
                           final document = _documents[index];
-                          final thumbnail = _thumbnails[document.id];
-                          return Card(
-                            margin: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 4,
+                          return _RemoteDocumentCard(
+                            document: document,
+                            thumbnail: _thumbnailRequests.putIfAbsent(
+                              document.id,
+                              () => _fetchThumbnail(document),
                             ),
-                            child: ListTile(
-                              leading: thumbnail == null
-                                  ? const SizedBox.square(
-                                      dimension: 56,
-                                      child: Icon(Icons.description_outlined),
-                                    )
-                                  : Image.memory(
-                                      thumbnail,
-                                      width: 56,
-                                      height: 72,
-                                      fit: BoxFit.cover,
-                                    ),
-                              title: Text(
-                                document.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                'Paperless #${document.id}'
-                                '${document.createdDate == null ? '' : ' · ${document.createdDate!.toLocal().toString().split(' ').first}'}',
-                              ),
-                              trailing: IconButton(
-                                tooltip: 'Download and open remote PDF',
-                                onPressed: _syncing
-                                    ? null
-                                    : () => _openRemotePdf(document),
-                                icon: const Icon(Icons.picture_as_pdf_outlined),
-                              ),
-                            ),
+                            busy: _busyPdfActions.contains(document.id),
+                            onTap: () => _openRemoteDetails(document),
+                            onSharePdf: () => _shareRemotePdf(document),
+                            onOpenPdf: () => _openRemotePdf(document),
                           );
                         },
                       ),
@@ -462,6 +572,81 @@ class _RemoteDocumentsScreenState extends State<RemoteDocumentsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Paperless documents')),
       body: _buildBody(),
+    );
+  }
+}
+
+class _RemoteDocumentCard extends StatelessWidget {
+  const _RemoteDocumentCard({
+    required this.document,
+    required this.thumbnail,
+    required this.busy,
+    required this.onTap,
+    required this.onSharePdf,
+    required this.onOpenPdf,
+  });
+
+  final RemoteDocument document;
+  final Future<Uint8List?> thumbnail;
+  final bool busy;
+  final VoidCallback onTap;
+  final VoidCallback onSharePdf;
+  final VoidCallback onOpenPdf;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: ListTile(
+        onTap: onTap,
+        leading: FutureBuilder<Uint8List?>(
+          future: thumbnail,
+          builder: (context, snapshot) {
+            final bytes = snapshot.data;
+            if (bytes == null) {
+              return const SizedBox.square(
+                dimension: 56,
+                child: Icon(Icons.description_outlined),
+              );
+            }
+            return Image.memory(
+              bytes,
+              width: 56,
+              height: 72,
+              fit: BoxFit.cover,
+            );
+          },
+        ),
+        title: Text(
+          document.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text(
+          'Paperless #${document.id}'
+          '${document.createdDate == null ? '' : ' · ${document.createdDate!.toLocal().toString().split(' ').first}'}',
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: 'Share remote PDF',
+              onPressed: busy ? null : onSharePdf,
+              icon: busy
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.share_outlined),
+            ),
+            IconButton(
+              tooltip: 'Open remote PDF',
+              onPressed: busy ? null : onOpenPdf,
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

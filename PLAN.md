@@ -55,7 +55,7 @@ Build an Android-first, offline-first Paperless-ngx companion. The app must rema
 
 - Focus on Android and the latest Paperless-ngx release.
 - Show local documents offline; when connected, also show the remote document list.
-- Prefetch remote document metadata and previews during sync. Do not fetch a remote PDF until the user opens it. Offer an explicit option to download all previews.
+- Fetch remote metadata page-by-page and thumbnails lazily as rows are built. Do not fetch a remote PDF until the user opens it.
 - Scan documents and retain original page images. Local metadata editing is limited to title and tags; crop, rotation, and reordering controls are deferred.
 - Run OCR locally with the bundled Indra ONNX model using `flutter_onnxruntime`; no network is used for inference.
 - Generate PDFs from scanned pages and OCR results using the Dart `pdf` package, with an invisible searchable text layer when the bundled font supports those characters.
@@ -91,7 +91,7 @@ Build an Android-first, offline-first Paperless-ngx companion. The app must rema
 ### Paperless connection, browsing, and sync
 
 - The app has no background or automatic Paperless traffic. The user configures a server, authenticates, then explicitly starts sync.
-- Sync fetches remote document metadata and thumbnails/previews, with pagination and retry support. A setting/action can fetch all previews; default behavior is limited to previews needed for the list.
+- Remote list refresh fetches paginated metadata; thumbnail requests are lazy for visible/list-cached rows. Remote PDFs are only fetched by explicit open.
 - Remote PDFs are fetched only on demand when opened. Cache an opened PDF locally only if useful, and expose its cached/downloaded state to the user.
 - The document list distinguishes local-only, remote, synced, and pending-update items; users can filter local and remote items.
 - Sync uploads new local documents and updates documents already linked to Paperless. Local edits are authoritative: a pending local edit overwrites the corresponding remote document on the next sync. Preserve the last successful sync state and make failures retryable.
@@ -155,7 +155,9 @@ Use a local database for document metadata including tags, legacy page edit stat
 ### 4. Paperless connection and remote browsing
 
 - [x] Add HTTPS-only server configuration, `/api/token/` authentication, and secure token storage.
-- [x] Add an explicit remote-list sync action with paginated metadata and thumbnail fetching; allow requesting all previews.
+- [x] Add remote-list loading with pagination, search, lazy thumbnail fetching, and pull-to-refresh.
+- [x] Remote rows open title/tag/content details and include explicit PDF-open and PDF-share actions.
+- [x] Split Local and Paperless into home tabs; load remote metadata on tab entry and remove the bulk-preview checkbox and refresh button.
 - [x] Fetch a remote PDF only after the user selects a document and confirms the download; cache it in Documents/Senpapera.
 - [ ] Prototype the Bitwarden-compatible browser-assisted flow.
 - [ ] Verify thumbnail/PDF opening and secure credential persistence on a real Android Paperless server.
@@ -179,8 +181,7 @@ Use a local database for document metadata including tags, legacy page edit stat
 - Local document editing is limited to title and tags; crop, rotation, and page reordering controls are not available.
 - OCR text is stored per page and is searchable/extractable from the generated PDF for supported font characters.
 - No Paperless request is made except after explicit connection/sync or an explicit remote-document open action.
-- A sync fetches metadata and previews without fetching remote PDFs; opening a remote PDF is the action that fetches it.
-- Users can choose to download all previews; the default is not to bulk-download them.
+- Entering/searching/refreshing the Paperless view fetches remote metadata page-by-page and thumbnails lazily; remote PDFs are fetched only after an explicit open action.
 - A local edit to a linked document is retained offline and overrides the remote version on the next successful sync.
 - The browser-assisted authentication path supports Bitwarden on Android, or the app clearly falls back to the conventional authentication flow without losing credentials or data.
 - User-accessible files can be found under `Documents/Senpapera` after folder access is granted.

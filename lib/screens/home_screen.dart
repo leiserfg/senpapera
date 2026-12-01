@@ -225,16 +225,6 @@ class _HomeScreenState extends State<HomeScreen>
             },
             icon: const Icon(Icons.settings_outlined),
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: Center(
-              child: Chip(
-                avatar: const Icon(Icons.cloud_off, size: 18),
-                label: const Text('Offline ready'),
-                visualDensity: VisualDensity.compact,
-              ),
-            ),
-          ),
         ],
         bottom: TabBar(
           controller: _tabController,
@@ -250,6 +240,7 @@ class _HomeScreenState extends State<HomeScreen>
           _buildLocalTab(),
           _PaperlessDocumentsTab(
             key: _paperlessTabKey,
+            isActive: _selectedTab == 1,
             storage: widget.paperlessStorage,
             documentStore: widget.documentStore,
             repository: widget.repository,
@@ -277,12 +268,14 @@ class _PaperlessDocumentsTab extends StatefulWidget {
     required this.storage,
     required this.documentStore,
     required this.repository,
+    required this.isActive,
     super.key,
   });
 
   final PaperlessConnectionStorage storage;
   final ExternalDocumentStore documentStore;
   final LocalDocumentRepository repository;
+  final bool isActive;
 
   @override
   State<_PaperlessDocumentsTab> createState() => _PaperlessDocumentsTabState();
@@ -334,6 +327,11 @@ class _PaperlessDocumentsTabState extends State<_PaperlessDocumentsTab> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.isActive) {
+      return const Center(
+        child: Text('Select Paperless to view the remote library.'),
+      );
+    }
     if (_loading) return const Center(child: CircularProgressIndicator());
     final connection = _connection;
     if (connection != null) {

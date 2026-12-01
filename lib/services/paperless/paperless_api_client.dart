@@ -29,6 +29,13 @@ class PaperlessTag {
   );
 }
 
+class RemoteDocumentsPage {
+  const RemoteDocumentsPage({required this.documents, required this.nextPage});
+
+  final List<RemoteDocument> documents;
+  final Uri? nextPage;
+}
+
 class PaperlessUploadTask {
   const PaperlessUploadTask({
     required this.taskId,
@@ -163,35 +170,64 @@ class PaperlessApiClient {
     _ => 'Paperless authentication failed (HTTP $statusCode).',
   };
 
+  Future<RemoteDocumentsPage> fetchDocumentsPage({
+    Uri? nextPage,
+    String? searchTerm,
+    int pageSize = 50,
+  }) async {
+    final uri = nextPage == null
+        ? _apiRoot
+              .resolve('documents/')
+              .replace(
+                queryParameters: {
+                  'page_size': '$pageSize',
+                  if (searchTerm?.trim().isNotEmpty == true)
+                    'text': searchTerm!.trim(),
+                },
+              )
+        : _validatedNextUri(
+            _apiRoot.resolve('documents/'),
+            nextPage.toString(),
+          );
+    final json = _decodeJsonMap((await _get(uri)).body);
+    final results = json['results'];
+    if (results is! List) {
+      throw const PaperlessApiException(
+        'Paperless returned an invalid document list.',
+      );
+    }
+    final documents = [
+      for (final item in results)
+        if (item is Map<String, dynamic>) RemoteDocument.fromJson(item),
+    ];
+    final nextValue = json['next'];
+    final next = nextValue is String && nextValue.isNotEmpty
+        ? _validatedNextUri(uri, nextValue)
+        : null;
+    return RemoteDocumentsPage(documents: documents, nextPage: next);
+  }
+
   Future<List<RemoteDocument>> fetchAllDocuments({int? limit}) async {
     final documents = <RemoteDocument>[];
-    Uri? next = _apiRoot.resolve('documents/');
+    Uri? next;
     var firstPage = true;
-    while (next != null && (limit == null || documents.length < limit)) {
-      final uri = firstPage
-          ? next.replace(queryParameters: {'page_size': '100'})
-          : next;
+    while (firstPage ||
+        (next != null && (limit == null || documents.length < limit))) {
+      final page = await fetchDocumentsPage(nextPage: next, pageSize: 100);
       firstPage = false;
-      final response = await _get(uri);
-      final json = _decodeJsonMap(response.body);
-      final results = json['results'];
-      if (results is! List) {
-        throw const PaperlessApiException(
-          'Paperless returned an invalid document list.',
-        );
-      }
-      for (final item in results) {
-        if (item is Map<String, dynamic>) {
-          documents.add(RemoteDocument.fromJson(item));
-          if (limit != null && documents.length >= limit) break;
-        }
-      }
-      final nextValue = json['next'];
-      next = nextValue is String && nextValue.isNotEmpty
-          ? _validatedNextUri(uri, nextValue)
-          : null;
+      documents.addAll(page.documents);
+      next = page.nextPage;
+    }
+    if (limit != null && documents.length > limit) {
+      return documents.take(limit).toList(growable: false);
     }
     return documents;
+  }
+
+  Future<RemoteDocument> fetchDocumentDetails(int documentId) async {
+    final uri = _apiRoot.resolve('documents/$documentId/');
+    final json = _decodeJsonMap((await _get(uri)).body);
+    return RemoteDocument.fromJson(json);
   }
 
   Future<List<PaperlessTag>> fetchAllTags() async {
